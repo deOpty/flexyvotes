@@ -499,9 +499,9 @@ class GatewayResponsivenessTests(TestCase):
         self.mock_init()
         self.mock_init()
         # SITE_URL does not match the address in use (e.g. still the example value, or another port).
-        self.post('k-host-00000001', HTTP_HOST='16.192.12.135:5000')
+        self.post('k-host-00000001', HTTP_HOST='13.140.200.94:5000')
         self.assertEqual(json.loads(responses.calls[0].request.body)['callback_url'],
-                         'http://16.192.12.135:5000/payments/callback/')
+                         'http://13.140.200.94:5000/payments/callback/')
         # When it matches, the canonical SITE_URL (https behind the TLS proxy) is kept.
         self.post('k-host-00000002', HTTP_HOST='vote.example.com')
         self.assertEqual(json.loads(responses.calls[1].request.body)['callback_url'],

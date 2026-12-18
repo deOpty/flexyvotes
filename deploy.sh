@@ -63,6 +63,24 @@ elif [ "${#passphrase}" -lt 16 ]; then
     warn "BACKUP_PASSPHRASE is shorter than 16 characters: backups will be refused."
 fi
 [ -n "$(env_value BACKUP_GIT_REPO)" ] || warn "BACKUP_GIT_REPO is not set: backups stay on this server only (no GitHub copy)."
+# Host settings: Django refuses to start on a CSRF origin without a scheme, and
+# a malformed SITE_URL silently breaks every emailed link and passkeys. Catch
+# both here, before the running containers are replaced.
+env_items() { env_value "$1" | tr ',' '\n' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; /^$/d'; }
+bad_origins="$(env_items CSRF_TRUSTED_ORIGINS | { grep -vF '://' || true; } | paste -sd' ' -)"
+if [ -n "$bad_origins" ]; then
+    echo "CSRF_TRUSTED_ORIGINS entries need a scheme (http:// or https://): $bad_origins" >&2
+    echo "Fix: deploy/set-env.sh CSRF_TRUSTED_ORIGINS=https://vote.example.com,https://www.vote.example.com" >&2
+    exit 1
+fi
+site_url="$(env_value SITE_URL)"
+if [ -n "$site_url" ] && ! [[ "$site_url" =~ ^https?://[^[:space:],]+$ ]]; then
+    echo "SITE_URL must be ONE address with its scheme, e.g. https://vote.example.com - it is the base of every emailed link." >&2
+    echo "Fix: deploy/set-env.sh SITE_URL=https://vote.example.com" >&2
+    exit 1
+fi
+bad_hosts="$(env_items ALLOWED_HOSTS | { grep -F '://' || true; } | paste -sd' ' -)"
+[ -z "$bad_hosts" ] || warn "ALLOWED_HOSTS takes bare host names; these never match and can be removed: $bad_hosts"
 # A site reached over plain http:// can neither redirect to HTTPS nor use
 # HTTPS-only cookies: either makes signing in impossible.
 lower() { tr '[:upper:]' '[:lower:]'; }

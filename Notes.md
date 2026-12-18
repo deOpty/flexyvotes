@@ -153,9 +153,9 @@ Using a single agent and not exhausting all tokens with multiple agents and also
 ---
 
 set_env() { grep -q "^$1=" .env && sed -i "s|^$1=.\*|$1=$2|" .env || echo "$1=$2" >> .env; }
-set_env ALLOWED_HOSTS 16.192.12.135,localhost,127.0.0.1
-set_env CSRF_TRUSTED_ORIGINS http://16.192.12.135:5000
-set_env SITE_URL http://16.192.12.135:5000
+set_env ALLOWED_HOSTS 13.140.200.94,localhost,127.0.0.1
+set_env CSRF_TRUSTED_ORIGINS http://13.140.200.94:5000
+set_env SITE_URL http://13.140.200.94:5000
 set_env SECURE_SSL_REDIRECT False
 set_env SECURE_HSTS_SECONDS 0
 set_env COOKIE_SECURE False

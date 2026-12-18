@@ -19,7 +19,7 @@ from django.utils import timezone
 from core.models import AuditEvent, KnownDevice, OTPChallenge, UserSecurity
 from core.tests.factories import PASSWORD, make_user
 
-HTTP_IP = {'HTTP_HOST': '16.192.12.135:5000'}  # how the production server is reached today
+HTTP_IP = {'HTTP_HOST': '13.140.200.94:5000'}  # how the production server is reached today
 
 
 def secure_flag(response, name):
@@ -180,7 +180,7 @@ class SeedAdminRestartTests(TestCase):
 
 
 class ConsoleErrorHeaderTests(TestCase):
-    """The errors the browser console showed on http://16.192.12.135:5000/login/."""
+    """The errors the browser console showed on http://13.140.200.94:5000/login/."""
 
     def test_permissions_policy_has_only_recognised_features(self):
         policy = self.client.get(reverse('login'), **HTTP_IP)['Permissions-Policy']
