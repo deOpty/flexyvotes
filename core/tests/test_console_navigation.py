@@ -165,10 +165,12 @@ class OrganizerPagesKeepMenuTests(ConsoleShellMixin, TestCase):
     def test_organizer_tabs_hide_admin_sections(self):
         html = self.assertConsolePage(reverse('edit_event', args=[self.event.pk]), tabs=True)
         self.assertIn(reverse('edit_event', args=[self.event.pk]), html)
-        for name in ('event_guestlist', 'payments:pricing', 'elections:console_settings', 'elections:console_schedule',
+        for name in ('create_ticket', 'payments:pricing', 'elections:console_settings', 'elections:console_schedule',
                      'elections:console_audit'):
             self.assertNotIn(reverse(name, args=[self.event.pk]), html)
         self.assertNotIn(f'{reverse("payments:console_list")}?event=', html)
+        # Door check-in and own ticket sales are organizer tools.
+        self.assertIn(reverse('event_guestlist', args=[self.event.pk]), html)
 
     def test_analytics_hides_money_from_organizers(self):
         response = self.client.get(reverse('event_analytics', args=[self.event.pk]))

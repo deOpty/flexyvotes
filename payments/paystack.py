@@ -47,6 +47,42 @@ def configured():
     return fake_mode() or bool(settings.PAYSTACK_SECRET_KEY)
 
 
+FALLBACK_PLACEHOLDER_DOMAIN = 'flexyvotes.com'
+
+
+def placeholder_domain():
+    """Domain for the email Paystack requires when the payer gave only a phone
+    number. PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN, else the SITE_URL host when it is
+    a real domain name (not an IP address or localhost)."""
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    configured_domain = (getattr(settings, 'PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN', '') or '').strip().lstrip('@').lower()
+    if configured_domain:
+        return configured_domain
+    host = (urlsplit(settings.SITE_URL).hostname or '').lower()
+    if host.startswith('www.'):
+        host = host[4:]
+    try:
+        ipaddress.ip_address(host)
+        is_ip = True
+    except ValueError:
+        is_ip = False
+    if host and '.' in host and not is_ip and host != 'localhost' and not host.endswith(('.local', '.localhost',
+                                                                                          '.invalid', '.test')):
+        return host
+    return FALLBACK_PLACEHOLDER_DOMAIN
+
+
+def placeholder_email(phone='', fallback=''):
+    """A syntactically valid address on a real domain (Paystack rejects reserved
+    TLDs such as .invalid, which is why phone-only payments used to fail)."""
+    local = ''.join(c for c in str(phone or '') if c.isdigit())
+    if not local:
+        local = ''.join(c for c in str(fallback or '').lower() if c.isalnum() or c in '-_.') or 'payer'
+    return f'{local[:64]}@{placeholder_domain()}'
+
+
 def _request(method, path, **kwargs):
     if not settings.PAYSTACK_SECRET_KEY:
         raise PaystackError(UNAVAILABLE, 'PAYSTACK_SECRET_KEY is not set.')

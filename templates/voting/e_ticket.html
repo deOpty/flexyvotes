@@ -1,0 +1,45 @@
+{% extends 'voting/base.html' %}
+
+{% block content %}
+<div class="container my-5" style="--primary: {{ event.primary_color }}; --accent: {{ event.accent_color }};">
+    <div class="row justify-content-center">
+        <div class="col-md-7 col-lg-5">
+            <article class="card border-0 shadow-lg rounded-4xl overflow-hidden" aria-labelledby="ticket-title">
+                <div class="p-4 text-white position-relative" style="background-color: var(--primary);">
+                    {% if event.event_image %}<div class="position-absolute top-0 start-0 w-100 h-100" style="background-image: url('{{ event.event_image.url }}'); background-size: cover; background-position: center; opacity: .25;" aria-hidden="true"></div>{% endif %}
+                    <div class="position-relative">
+                        <span class="tiny text-uppercase fw-bold d-block mb-1" style="color: var(--accent); letter-spacing: .12em;">E-Ticket · Ticket {{ ticket.seat }} of {{ purchase.quantity }}</span>
+                        <h1 id="ticket-title" class="h4 fw-bold mb-1" style="color: var(--accent);">{{ event.title }}</h1>
+                        <p class="small mb-0" style="opacity: .9;"><i class="bi bi-calendar-event me-1" aria-hidden="true"></i>{{ event.start_date|date:"l, F j, Y, g:i A" }}</p>
+                    </div>
+                </div>
+                <div class="card-body p-4 text-center">
+                    <p class="text-muted text-uppercase small fw-bold mb-0" style="letter-spacing: .1em;">Admit one</p>
+                    <h2 class="h4 fw-bold mb-1">{{ ticket.attendee_name|default:purchase.buyer_name|default:"Guest" }}</h2>
+                    <p class="mb-3" style="color: var(--primary);">{{ ticket.ticket.name }}</p>
+                    <img src="{{ qr }}" alt="QR code for ticket {{ ticket.code }}" width="240" height="240" class="img-fluid bg-white p-2 rounded-3 shadow-sm mb-2">
+                    <p class="font-monospace fw-bold fs-4 mb-1">{{ ticket.code }}</p>
+                    {% if ticket.is_checked_in %}
+                    <p class="badge bg-secondary">Checked in {{ ticket.checked_in_at|date:"M j, g:i A" }}</p>
+                    {% else %}
+                    <p class="small text-muted">Show this QR code at the entrance. It admits one person once.</p>
+                    {% endif %}
+                    <div class="d-flex flex-wrap gap-2 justify-content-center">
+                        <a class="btn btn-wine" href="{% url 'e_ticket_png' ticket.code %}"><i class="bi bi-download me-1" aria-hidden="true"></i>Download PNG</a>
+                        <a class="btn btn-outline-secondary" href="{% url 'verify_ticket' %}?code={{ ticket.code|urlencode }}"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Check validity</a>
+                    </div>
+                    <form method="post" action="{% url 'send_ticket_email' %}" class="mt-4 text-start">
+                        {% csrf_token %}
+                        <input type="hidden" name="code" value="{{ ticket.code }}">
+                        <label class="form-label small text-muted mb-1" for="send-email">Email this ticket to</label>
+                        <div class="input-group">
+                            <input type="email" class="form-control" id="send-email" name="email" placeholder="guest@example.com" required autocomplete="email">
+                            <button class="btn btn-outline-wine" type="submit">Send</button>
+                        </div>
+                    </form>
+                </div>
+            </article>
+        </div>
+    </div>
+</div>
+{% endblock %}

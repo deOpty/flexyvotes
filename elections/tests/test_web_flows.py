@@ -84,6 +84,7 @@ class VoterWebFlowTests(TestCase):
         self.assertEqual(statuses[:10], [400] * 10)
         self.assertEqual(statuses[10], 429)
 
+    @override_settings(VOTER_LOGIN_PER_IP_PER_MIN=120)  # the documented default; a local .env must not change it
     def test_code_only_voters_do_not_share_a_rate_limit(self):
         """Regression: with no identifier, every voter used to share one
         per-identifier counter, so the 11th sign-in in 10 minutes failed for

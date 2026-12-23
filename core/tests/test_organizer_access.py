@@ -122,7 +122,9 @@ class OrganizerRoleTests(TestCase):
                            ('elections:console_audit', [self.event.pk]), ('elections:console_schedule', [self.event.pk]),
                            ('elections:console_voters', [institutional.pk]),
                            ('elections:console_eligibility', [institutional.pk]),
-                           ('payments:pricing', [self.event.pk]), ('event_guestlist', [self.event.pk]),
+                           # Organizers check in and see sales for their own events (guest list, scanner,
+                           # ticket sales); ticket types and prices stay with administrators.
+                           ('payments:pricing', [self.event.pk]), ('create_ticket', [self.event.pk]),
                            ('console:audit', []), ('console:team', []), ('console:approvals', []),
                            ('console:organizations', []), ('console:organizers', []), ('console:health', []),
                            ('console:support', []), ('billing:home', []), ('payments:console_list', []),

@@ -1,0 +1,6 @@
+{% autoescape off %}Hi {{ username }},
+
+Your {{ role }} role on "{{ title }}" was removed by {{ assigned_by }}.
+
+Your console: {{ site_url }}/dashboard/
+{% endautoescape %}

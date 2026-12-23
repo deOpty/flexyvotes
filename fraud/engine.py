@@ -16,13 +16,13 @@ from datetime import timedelta
 from functools import lru_cache
 from pathlib import Path
 
-from django.conf import settings
 from django.db.models import Q, Sum
 from django.utils import timezone
 
 from core import crypto, metrics, ratelimit
 from core.utils import client_ip, device_hash as request_device_hash, user_agent
 
+from . import config
 from .models import BlocklistEntry, FraudEvent
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,8 @@ class Assessment:
     event_id: int = None
 
     def add(self, code, weight, detail=''):
+        if weight <= 0:
+            return  # signal switched off in the fraud settings
         self.signals.append({'code': code, 'weight': weight, 'detail': detail})
 
     @property
@@ -60,12 +62,14 @@ class Assessment:
         return self.decision == D.CHALLENGE
 
 
-def decide(score):
-    if score >= settings.FRAUD_HOLD_THRESHOLD:
+def decide(score, cfg=None):
+    """Thresholds come from the admin-editable fraud settings (fraud.config)."""
+    cfg = cfg or config.current()
+    if score >= cfg.hold_threshold:
         return D.HOLD
-    if score >= settings.FRAUD_CHALLENGE_THRESHOLD:
+    if score >= cfg.challenge_threshold:
         return D.CHALLENGE
-    if score >= settings.FRAUD_MONITOR_THRESHOLD:
+    if score >= cfg.monitor_threshold:
         return D.MONITOR
     return D.ALLOW
 
@@ -114,6 +118,8 @@ def assess(kind, *, request=None, event=None, candidate=None, email='', phone=''
     from payments.models import Payment
 
     result = Assessment()
+    cfg = config.current()
+    w, limit = cfg.weight, cfg.limit
     ip = ip or client_ip(request)
     device = device or (request_device_hash(request) if request is not None else '')
     ua = user_agent(request).lower() if request is not None else None
@@ -127,38 +133,38 @@ def assess(kind, *, request=None, event=None, candidate=None, email='', phone=''
                   _blocklisted('EMAIL', email_index, org_id), _blocklisted('PHONE', phone_index, org_id),
                   _blocklisted('DEVICE', device, org_id), _blocklisted('CARD', card_signature, org_id)):
         if entry:
-            result.add('blocklisted', 60, f'{entry.get_kind_display()}: {entry.reason or "listed"}')
+            result.add('blocklisted', w('blocklisted'), f'{entry.get_kind_display()}: {entry.reason or "listed"}')
     domain = email.rsplit('@', 1)[-1] if '@' in email else ''
     if domain and _blocklisted('EMAIL_DOMAIN', domain, org_id):
-        result.add('blocklisted_domain', 60, domain)
-    if settings.FRAUD_FLAG_PROXIES:
+        result.add('blocklisted_domain', w('blocklisted_domain'), domain)
+    if cfg.flag_proxies:
         if _ip_in_ranges(ip, ['ANONYMIZER'], org_id):
-            result.add('anonymizer', 25, 'Tor exit / VPN / proxy range')
+            result.add('anonymizer', w('anonymizer'), 'Tor exit / VPN / proxy range')
         if request is not None and (request.META.get('HTTP_VIA') or request.META.get('HTTP_FORWARDED')):
-            result.add('proxy_headers', 10, 'Request relayed through an open proxy')
+            result.add('proxy_headers', w('proxy_headers'), 'Request relayed through an open proxy')
 
     # -- identity quality -------------------------------------------------
     if domain and domain in disposable_domains():
-        result.add('disposable_email', 35, domain)
+        result.add('disposable_email', w('disposable_email'), domain)
     if ua is not None:
         if not ua:
-            result.add('missing_user_agent', 15)
+            result.add('missing_user_agent', w('missing_user_agent'))
         elif any(marker in ua for marker in BOT_UA_MARKERS):
-            result.add('automation_user_agent', 30, ua[:60])
+            result.add('automation_user_agent', w('automation_user_agent'), ua[:60])
 
     # -- velocity -----------------------------------------------------------
     if count_velocity:
         ip_count = _count(f'{kind}:ip', ip, 600)
         device_count = _count(f'{kind}:device', device, 600)
         email_count = _count(f'{kind}:email', email_index, 600)
-        if ip_count > 30:
-            result.add('ip_velocity_high', 35, f'{ip_count} attempts from this IP in 10 min')
-        elif ip_count > 10:
-            result.add('ip_velocity', 20, f'{ip_count} attempts from this IP in 10 min')
-        if device_count > 10:
-            result.add('device_velocity', 20, f'{device_count} attempts from this device in 10 min')
-        if email_count > 15:
-            result.add('email_velocity', 15, f'{email_count} attempts by this email in 10 min')
+        if ip_count > limit('ip_velocity_high'):
+            result.add('ip_velocity_high', w('ip_velocity_high'), f'{ip_count} attempts from this IP in 10 min')
+        elif ip_count > limit('ip_velocity'):
+            result.add('ip_velocity', w('ip_velocity'), f'{ip_count} attempts from this IP in 10 min')
+        if device_count > limit('device_velocity'):
+            result.add('device_velocity', w('device_velocity'), f'{device_count} attempts from this device in 10 min')
+        if email_count > limit('email_velocity'):
+            result.add('email_velocity', w('email_velocity'), f'{email_count} attempts by this email in 10 min')
 
     # -- payment history (database) -----------------------------------------
     now = timezone.now()
@@ -167,49 +173,49 @@ def assess(kind, *, request=None, event=None, candidate=None, email='', phone=''
                                         status__in=[Payment.Status.FAILED, Payment.Status.ABANDONED])
         failed = recent.filter(payer_email_index=email_index).count() if email_index else 0
         failed = max(failed, recent.filter(device_hash=device).count() if device else 0)
-        if failed >= 6:
-            result.add('repeated_failed_payments', 25, f'{failed} failed/abandoned in the last hour')
-        elif failed >= 3:
-            result.add('failed_payments', 15, f'{failed} failed/abandoned in the last hour')
+        if failed >= limit('repeated_failed_payments'):
+            result.add('repeated_failed_payments', w('repeated_failed_payments'), f'{failed} failed/abandoned in the last hour')
+        elif failed >= limit('failed_payments'):
+            result.add('failed_payments', w('failed_payments'), f'{failed} failed/abandoned in the last hour')
         day = Payment.objects.filter(created_at__gte=now - timedelta(hours=24))
         if device:
             emails_on_device = day.filter(device_hash=device).exclude(payer_email_index='') \
                 .values('payer_email_index').distinct().count()
-            if emails_on_device >= 4:
-                result.add('device_shared_by_accounts', 25, f'{emails_on_device} payer emails on one device (account farm)')
+            if emails_on_device >= limit('device_shared_by_accounts'):
+                result.add('device_shared_by_accounts', w('device_shared_by_accounts'), f'{emails_on_device} payer emails on one device (account farm)')
         if ip:
             emails_on_ip = day.filter(ip_address=ip, created_at__gte=now - timedelta(hours=1)).exclude(
                 payer_email_index='').values('payer_email_index').distinct().count()
-            if emails_on_ip >= 8:
-                result.add('ip_shared_by_accounts', 15, f'{emails_on_ip} payer emails from one IP in an hour')
+            if emails_on_ip >= limit('ip_shared_by_accounts'):
+                result.add('ip_shared_by_accounts', w('ip_shared_by_accounts'), f'{emails_on_ip} payer emails from one IP in an hour')
         history = Payment.objects.filter(status__in=[Payment.Status.DISPUTED, Payment.Status.REVERSED])
         if (email_index and history.filter(payer_email_index=email_index).exists()) or \
                 (card_signature and history.filter(card_signature=card_signature).exists()):
-            result.add('chargeback_history', 50, 'Previous chargeback / reversal')
+            result.add('chargeback_history', w('chargeback_history'), 'Previous chargeback / reversal')
     if card_signature:
         emails_on_card = Payment.objects.filter(card_signature=card_signature, created_at__gte=now - timedelta(hours=24)) \
             .exclude(payer_email_index='').values('payer_email_index').distinct().count()
-        if emails_on_card >= 3:
-            result.add('card_shared_by_accounts', 30, f'One card used by {emails_on_card} payer emails in 24h')
+        if emails_on_card >= limit('card_shared_by_accounts'):
+            result.add('card_shared_by_accounts', w('card_shared_by_accounts'), f'One card used by {emails_on_card} payer emails in 24h')
         if event is not None and event.max_votes_per_voter:
             card_votes = Payment.objects.filter(event=event, card_signature=card_signature, votes_credited=True) \
                 .aggregate(total=Sum('votes'))['total'] or 0
             if card_votes + votes > event.max_votes_per_voter:
-                result.add('card_vote_limit', 85, f'Card exceeds the {event.max_votes_per_voter}-vote limit')
+                result.add('card_vote_limit', w('card_vote_limit'), f'Card exceeds the {event.max_votes_per_voter}-vote limit')
     if card_country and event is not None and event.allowed_countries and \
             card_country.upper() not in [c.upper() for c in event.allowed_countries]:
-        result.add('unexpected_country', 20, f'Card/IP country {card_country}')
-    if amount is not None and amount >= 1000:
-        result.add('high_amount', 10, f'Amount {amount}')
+        result.add('unexpected_country', w('unexpected_country'), f'Card/IP country {card_country}')
+    if amount is not None and amount >= limit('high_amount'):
+        result.add('high_amount', w('high_amount'), f'Amount {amount}')
 
     # -- traffic pattern for the target candidate ----------------------------
     if candidate is not None and kind == FraudEvent.Kind.PAYMENT:
         burst = _count('candidate-votes', str(candidate.pk), 300)
-        if burst > 200:
-            result.add('candidate_vote_burst', 15, f'{burst} payment attempts for this candidate in 5 min')
+        if burst > limit('candidate_vote_burst'):
+            result.add('candidate_vote_burst', w('candidate_vote_burst'), f'{burst} payment attempts for this candidate in 5 min')
 
     result.score = min(100, sum(s['weight'] for s in result.signals))
-    result.decision = decide(result.score)
+    result.decision = decide(result.score, cfg)
     if result.decision != D.ALLOW:
         metrics.FRAUD_ALERTS.labels(decision=result.decision).inc()
     if record and result.decision != D.ALLOW:
@@ -247,6 +253,8 @@ def anomaly_scan(now=None):
 
     now = now or timezone.now()
     found = 0
+    limit = config.current().limit
+    burst_votes, burst_devices, geo_min = limit('anomaly_vote_burst'), limit('anomaly_devices'), limit('anomaly_geo_payments')
     for event in Event.objects.filter(status=Event.Status.OPEN, voting_mode=Event.VotingMode.PAY_TO_VOTE):
         recent_start, baseline_start = now - timedelta(minutes=5), now - timedelta(minutes=65)
         ledger = VoteTransaction.objects.filter(candidate__event=event, status='Success', vote_type='Main')
@@ -255,7 +263,7 @@ def anomaly_scan(now=None):
             baseline = ledger.filter(candidate=candidate, created_at__gte=baseline_start, created_at__lt=recent_start) \
                 .aggregate(t=Sum('number_of_votes'))['t'] or 0
             per_window = baseline / 12.0
-            if recent >= 100 and recent > 5 * max(per_window, 1):
+            if recent >= burst_votes and recent > 5 * max(per_window, 1):
                 key = f'fraud:anomaly:burst:{candidate.pk}:{now:%Y%m%d%H}'
                 if cache.add(key, 1, 3600):
                     FraudEvent.objects.create(
@@ -265,7 +273,7 @@ def anomaly_scan(now=None):
                     found += 1
             devices = Payment.objects.filter(candidate=candidate, created_at__gte=recent_start) \
                 .exclude(device_hash='').values('device_hash').distinct().count()
-            if devices >= 30:
+            if devices >= burst_devices:
                 key = f'fraud:anomaly:coord:{candidate.pk}:{now:%Y%m%d%H}'
                 if cache.add(key, 1, 3600):
                     FraudEvent.objects.create(
@@ -278,7 +286,7 @@ def anomaly_scan(now=None):
                 .exclude(card_country='')
             total = hour.count()
             foreign = hour.exclude(card_country__in=event.allowed_countries).count()
-            if total >= 20 and foreign / total > 0.5:
+            if total >= geo_min and foreign / total > 0.5:
                 key = f'fraud:anomaly:geo:{event.pk}:{now:%Y%m%d%H}'
                 if cache.add(key, 1, 3600):
                     FraudEvent.objects.create(

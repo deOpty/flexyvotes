@@ -92,7 +92,9 @@ def suspicious_reasons(request, user):
         reasons.append('recent failed attempts')
     risk = assess(FraudEvent.Kind.STAFF_LOGIN, request=request, email=user.email, count_velocity=False,
                   record=False)
-    if risk.score >= settings.FRAUD_CHALLENGE_THRESHOLD:
+    from fraud import config as fraud_config
+
+    if risk.score >= fraud_config.current().challenge_threshold:
         reasons.append('high-risk connection')
     return reasons
 

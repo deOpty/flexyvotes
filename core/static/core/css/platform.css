@@ -100,3 +100,15 @@ body.lite .bi { display: none; }
 .table-sm td, .table-sm th { vertical-align: middle; }
 .chart-bars { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid #d8d8de; }
 .chart-bars span { flex: 1; background: #800020; min-height: 1px; border-radius: 2px 2px 0 0; }
+
+/* Pay form: Email / Phone tabs (radio + CSS, no JavaScript needed). */
+.contact-tabs { border: 0; padding: 0; margin: 0 0 .5rem; }
+.contact-tabs .contact-tablist { display: inline-flex; gap: .25rem; padding: .25rem; margin-bottom: .75rem; border: 2px solid #ececf1; border-radius: .85rem; background: #fff; }
+.contact-tabs .contact-tablist .btn { border: 0; border-radius: .6rem; padding: .45rem 1.1rem; font-weight: 600; color: #4a4a5e; min-height: 44px; display: inline-flex; align-items: center; }
+.contact-tabs .contact-tablist .btn:hover { background: #fbf1f3; color: #800020; }
+#cm-email:checked ~ .contact-tablist label[for=cm-email],
+#cm-phone:checked ~ .contact-tablist label[for=cm-phone] { background: #800020; color: #fff; }
+#cm-email:focus-visible ~ .contact-tablist label[for=cm-email],
+#cm-phone:focus-visible ~ .contact-tablist label[for=cm-phone] { outline: 3px solid #FFD700; outline-offset: 2px; }
+#cm-email:checked ~ .contact-pane-phone,
+#cm-phone:checked ~ .contact-pane-email { display: none; }

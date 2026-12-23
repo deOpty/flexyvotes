@@ -30,10 +30,24 @@
         <input id="votes" type="number" name="votes" min="{{ event.min_votes_per_transaction }}" {% if event.max_votes_per_transaction %}max="{{ event.max_votes_per_transaction }}"{% endif %} value="{{ form.votes|default:prefill_votes|default:'1' }}" class="form-control form-control-lg mb-3" inputmode="numeric">
         <label class="form-label" for="dcode">{% translate "Discount code (optional)" %}</label>
         <input id="dcode" name="discount_code" value="{{ form.discount_code }}" class="form-control mb-3" autocapitalize="characters">
-        <div class="row g-2">
-            <div class="col-md-6"><label class="form-label" for="pe">{% translate "Email for your receipt" %}</label><input id="pe" type="email" name="email" value="{{ form.email }}" class="form-control" autocomplete="email"></div>
-            <div class="col-md-6"><label class="form-label" for="pp">{% translate "or phone" %}</label><input id="pp" name="phone" value="{{ form.phone }}" class="form-control" autocomplete="tel" inputmode="tel"></div>
-        </div>
+        {# Email / Phone tabs: pick one; only that field is used. Pure CSS (works without JavaScript). #}
+        <fieldset class="contact-tabs">
+            <legend class="form-label fw-semibold mb-2">{% translate "Where should we send your receipt?" %}</legend>
+            <input type="radio" class="btn-check" name="contact_method" id="cm-email" value="email" autocomplete="off" {% if form.contact_method != 'phone' %}checked{% endif %}>
+            <input type="radio" class="btn-check" name="contact_method" id="cm-phone" value="phone" autocomplete="off" {% if form.contact_method == 'phone' %}checked{% endif %}>
+            <div class="contact-tablist">
+                <label class="btn" for="cm-email"><i class="bi bi-envelope me-1" aria-hidden="true"></i>{% translate "Email" %}</label>
+                <label class="btn" for="cm-phone"><i class="bi bi-phone me-1" aria-hidden="true"></i>{% translate "Phone" %}</label>
+            </div>
+            <div class="contact-pane contact-pane-email">
+                <label class="form-label" for="pe">{% translate "Email address" %}</label>
+                <input id="pe" type="email" name="email" value="{{ form.email }}" class="form-control" autocomplete="email" placeholder="you@example.com">
+            </div>
+            <div class="contact-pane contact-pane-phone">
+                <label class="form-label" for="pp">{% translate "Phone number" %} <span class="text-muted fw-normal small">({% translate "receipt by SMS" %})</span></label>
+                <input id="pp" type="tel" name="phone" value="{{ form.phone }}" class="form-control" autocomplete="tel" inputmode="tel" placeholder="024 123 4567">
+            </div>
+        </fieldset>
         <div class="alert alert-light border mt-3 mb-3" aria-live="polite"><span id="quote-output">{% translate "Enter the number of votes to see the total." %}</span></div>
         <button class="btn btn-wine btn-lg w-100">{% translate "Continue to secure payment" %}</button>
         <p class="small text-muted mt-2 mb-0">{% translate "You'll pay on Paystack (card, mobile money or bank). Votes are credited only after Paystack confirms the payment to us directly." %}</p>

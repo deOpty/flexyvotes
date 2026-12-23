@@ -1,133 +1,137 @@
 {% extends 'console/base.html' %}
 {% load i18n fv %}
-{% block title %}{% translate "Ticket scanner" %} | {{ event.title }}{% endblock %}
+{% block title %}{% translate "Scan & check in" %} | {{ event.title }}{% endblock %}
 {% block console %}
 {% election_header event 'tickets' %}
 {% include 'console/elections/_ticket_tools.html' with ticket_tool='scanner' %}
-<style>
-    #qr-reader {
-        border: 3px dashed var(--ink-200);
-        transition: border-color var(--dur-base) var(--ease-standard);
-    }
-    #qr-reader video, #qr-reader img { border-radius: var(--radius-lg); }
-    #scan-result:not([style*="display: none"]) {
-        animation: scanResultPop 0.35s var(--ease-out);
-    }
-    @keyframes scanResultPop {
-        0% { opacity: 0; transform: scale(0.92) translateY(6px); }
-        100% { opacity: 1; transform: scale(1) translateY(0); }
-    }
-    .scanner-kiosk-card {
-        background: linear-gradient(180deg, var(--wine-50) 0%, var(--white) 140px);
-    }
-</style>
-<div class="mb-4">
-    <div class="row justify-content-center">
-        <div class="col-md-8 col-lg-6">
-            <div class="card shadow-lg border-0 rounded-4xl overflow-hidden reveal scanner-kiosk-card">
-                <div class="card-header bg-wine py-3 d-flex justify-content-between align-items-center border-0">
-                    <h4 class="mb-0 text-gold fw-bold"><i class="bi bi-qr-code-scan me-2"></i>Event Scanner</h4>
-                    <a href="{% url 'event_guestlist' event.id %}" class="btn btn-sm btn-outline-light">Exit Scanner</a>
-                </div>
-                <div class="card-body p-4 p-md-5 text-center">
-                    <p class="section-eyebrow mb-1">Now Scanning</p>
-                    <h5 class="text-wine fw-bold mb-4">{{ event.title }}</h5>
-
-                    <!-- Camera Scanner Container -->
-                    <div id="qr-reader" style="width: 100%; max-width: 400px; margin: 0 auto; border-radius: 15px; overflow: hidden;"></div>
-
-                    <!-- Scan Result Display -->
-                    <div id="scan-result" class="mt-4 p-4 rounded-3" style="display: none;"></div>
-
-                    <!-- Manual Entry Fallback (in case camera fails) -->
-                    <div class="mt-4 pt-3 border-top">
-                        <p class="text-muted small mb-2"><i class="bi bi-keyboard me-1"></i>Camera not working? Enter code manually:</p>
-                        <form id="manual-scan-form" class="d-flex justify-content-center gap-2 flex-wrap">
-                            <input type="text" id="manual-code" class="form-control text-uppercase text-center" style="max-width: 220px;" placeholder="TK-XXXXXX" required>
-                            <button type="submit" class="btn btn-wine"><i class="bi bi-check2-square me-1"></i>Check In</button>
-                        </form>
-                    </div>
-                </div>
+<div class="row g-4">
+    <div class="col-lg-5">
+        <div class="panel h-100">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h2 class="h5 fw-bold mb-0">{% translate "Scan a ticket" %}</h2>
+                <span class="badge bg-light text-dark border">{% blocktranslate with a=checked_in_total b=issued_total %}{{ a }} of {{ b }} checked in{% endblocktranslate %}</span>
             </div>
+            <p class="text-muted small">{% translate "Scanning only shows the ticket. Nobody is checked in until you press Check in." %}</p>
+            <div id="qr-reader" class="mx-auto mb-2" style="max-width: 380px;"></div>
+            <div class="d-flex gap-2 justify-content-center mb-3">
+                <button type="button" id="start-camera" class="btn btn-wine"{% if not result %} hidden{% endif %}><i class="bi bi-camera me-1" aria-hidden="true"></i>{% translate "Scan next ticket" %}</button>
+            </div>
+            <p id="camera-error" class="alert alert-warning small" role="alert" hidden></p>
+            <form method="get" action="{% url 'event_scanner' event.pk %}">
+                <label class="form-label small text-muted" for="manual-code">{% translate "Or type the ticket code or order reference" %}</label>
+                <div class="input-group">
+                    <input type="text" id="manual-code" name="code" class="form-control text-uppercase" placeholder="TK-XXXXXXXXXXXX" required autocomplete="off" maxlength="200">
+                    <button type="submit" class="btn btn-outline-wine">{% translate "Look up" %}</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="panel h-100" aria-live="polite">
+            <h2 class="h5 fw-bold">{% translate "Result" %}</h2>
+            {% if not result %}
+            <p class="text-muted mb-0">{% translate "Scan a ticket's QR code or type its code to see who it belongs to." %}</p>
+            {% elif not result.purchase or result.error %}
+            <div class="alert alert-danger mb-0">
+                <h3 class="h5 alert-heading"><i class="bi bi-x-octagon-fill me-2" aria-hidden="true"></i>{% translate "Do not admit" %}</h3>
+                <p class="mb-0">{{ result.error }}</p>
+                {% if result.code %}<p class="small mb-0 mt-1 font-monospace">{{ result.code }}</p>{% endif %}
+            </div>
+            {% elif result.ticket %}
+            {% with t=result.ticket p=result.purchase %}
+            <div class="alert {% if t.is_checked_in %}alert-warning{% else %}alert-success{% endif %}">
+                <h3 class="h5 alert-heading mb-1">
+                    {% if t.is_checked_in %}<i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>{% translate "Already checked in. Do not admit again." %}
+                    {% else %}<i class="bi bi-check-circle-fill me-2" aria-hidden="true"></i>{% translate "Valid ticket" %}{% endif %}
+                </h3>
+                {% if t.is_checked_in %}<p class="small mb-0">{% blocktranslate with when=t.checked_in_at|date:"M j, g:i A" %}Checked in {{ when }}{% endblocktranslate %}{% if t.checked_in_by %} · {{ t.checked_in_by.get_full_name|default:t.checked_in_by.username }}{% endif %}</p>{% endif %}
+            </div>
+            <dl class="row mb-3">
+                <dt class="col-sm-4 text-muted fw-normal">{% translate "Attendee" %}</dt><dd class="col-sm-8 fw-bold fs-5">{{ t.attendee_name|default:p.buyer_name|default:"Guest" }}</dd>
+                <dt class="col-sm-4 text-muted fw-normal">{% translate "Ticket" %}</dt><dd class="col-sm-8">{{ t.ticket.name }} · {% blocktranslate with s=t.seat n=p.quantity %}ticket {{ s }} of {{ n }}{% endblocktranslate %}</dd>
+                <dt class="col-sm-4 text-muted fw-normal">{% translate "Code" %}</dt><dd class="col-sm-8 font-monospace">{{ t.code }}</dd>
+                <dt class="col-sm-4 text-muted fw-normal">{% translate "Bought by" %}</dt><dd class="col-sm-8">{{ p.buyer_name|default:"-" }} · <span class="font-monospace small">{{ p.paystack_reference }}</span></dd>
+            </dl>
+            {% if not t.is_checked_in %}
+            <form method="post" action="{% url 'ticket_checkin' event.pk %}">
+                {% csrf_token %}
+                <input type="hidden" name="code" value="{{ t.code }}">
+                <input type="hidden" name="lookup" value="{{ t.code }}">
+                <button type="submit" class="btn btn-success btn-lg w-100"><i class="bi bi-person-check-fill me-2" aria-hidden="true"></i>{% blocktranslate with name=t.attendee_name|default:p.buyer_name|default:"guest" %}Check in {{ name }}{% endblocktranslate %}</button>
+            </form>
+            {% endif %}
+            {% endwith %}
+            {% else %}
+            {% with p=result.purchase %}
+            <div class="alert {% if result.remaining %}alert-success{% else %}alert-warning{% endif %}">
+                <h3 class="h5 alert-heading mb-1">{% blocktranslate with ref=p.paystack_reference %}Order {{ ref }}{% endblocktranslate %}</h3>
+                <p class="small mb-0">{% blocktranslate count n=p.quantity with left=result.remaining|length name=p.ticket.name %}{{ n }} {{ name }} ticket, {{ left }} not checked in.{% plural %}{{ n }} {{ name }} tickets, {{ left }} not checked in.{% endblocktranslate %}</p>
+            </div>
+            <ul class="list-group mb-3">
+                {% for t in result.tickets %}
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                    <div>
+                        <span class="fw-semibold">{{ t.attendee_name|default:p.buyer_name|default:"Guest" }}</span>
+                        <span class="d-block small text-muted">{% blocktranslate with s=t.seat %}Ticket {{ s }}{% endblocktranslate %} · <span class="font-monospace">{{ t.code }}</span></span>
+                    </div>
+                    {% if t.is_checked_in %}
+                    <span class="badge bg-secondary">{% translate "Checked in" %} {{ t.checked_in_at|date:"g:i A" }}</span>
+                    {% else %}
+                    <form method="post" action="{% url 'ticket_checkin' event.pk %}">
+                        {% csrf_token %}
+                        <input type="hidden" name="code" value="{{ t.code }}">
+                        <input type="hidden" name="lookup" value="{{ p.paystack_reference }}">
+                        <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-person-check me-1" aria-hidden="true"></i>{% translate "Check in" %}</button>
+                    </form>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+            {% if result.remaining|length > 1 %}
+            <form method="post" action="{% url 'ticket_checkin' event.pk %}">
+                {% csrf_token %}
+                {% for t in result.remaining %}<input type="hidden" name="code" value="{{ t.code }}">{% endfor %}
+                <input type="hidden" name="lookup" value="{{ p.paystack_reference }}">
+                <button type="submit" class="btn btn-success w-100"><i class="bi bi-people-fill me-2" aria-hidden="true"></i>{% blocktranslate with n=result.remaining|length %}Check in all {{ n }} remaining{% endblocktranslate %}</button>
+            </form>
+            {% endif %}
+            {% endwith %}
+            {% endif %}
         </div>
     </div>
 </div>
 
-<!-- html5-qrcode Library -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.4/html5-qrcode.min.js" integrity="sha384-LxBm2/oFd/wfoABz4wsZ4FnGMQVAy5QI1bhf+kHA4YKi0aFe1BJTWosfTWmlMNNY" crossorigin="anonymous" nonce="{{ csp_nonce }}"></script>
 <script nonce="{{ csp_nonce }}">
-    const eventId = "{{ event.id }}";
-    const processScanUrl = `/event/${eventId}/process-scan/`;
-    const resultDiv = document.getElementById('scan-result');
-    
-    // Function to send data to Django backend
-    function sendScanToServer(scannedText) {
-        fetch(processScanUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-CSRFToken': '{{ csrf_token }}'
-            },
-            body: JSON.stringify({ text: scannedText })
-        })
-        .then(response => response.json().then(data => ({ status: response.status, body: data })))
-        .then(({ status, body }) => {
-            resultDiv.style.display = 'block';
-            
-            if (status === 200) {
-                // SUCCESS - Ticket is valid and checked in
-                resultDiv.className = 'mt-4 p-4 rounded-3 alert alert-success';
-                resultDiv.innerHTML = `<i class="bi bi-check-circle-fill fs-1 d-block mb-2"></i> <h5>${body.message}</h5>`;
-            } else {
-                // ERROR - Ticket invalid, already used, or payment pending
-                resultDiv.className = 'mt-4 p-4 rounded-3 alert alert-danger';
-                resultDiv.innerHTML = `<i class="bi bi-x-circle-fill fs-1 d-block mb-2"></i> <h5 class="mb-0">${body.message}</h5>`;
-            }
-            
-            // Clear the result after 4 seconds
-            setTimeout(() => { resultDiv.style.display = 'none'; }, 4000);
-        })
-        .catch(error => console.error('Error:', error));
-    }
+    (function () {
+        var scannerUrl = "{% url 'event_scanner' event.pk %}";
+        var startButton = document.getElementById('start-camera');
+        var errorBox = document.getElementById('camera-error');
+        var scanner = null;
 
-    // 1. Initialize Camera Scanner
-    function onScanSuccess(decodedText, decodedResult) {
-        // Stop the camera temporarily to prevent multiple scans
-        if (html5QrCode.isScanning) {
-            html5QrCode.stop().then(() => {
-                sendScanToServer(decodedText);
-                // Restart camera after 3 seconds
-                setTimeout(() => html5QrCode.start({ facingMode: "environment" }, { fps: 10, qrbox: 250 }, onScanSuccess, onScanFailure), 3000);
+        function startCamera() {
+            if (typeof Html5Qrcode === 'undefined') {
+                errorBox.textContent = '{% translate "The camera scanner could not load. Type the code instead." as m1 %}{{ m1|escapejs }}';
+                errorBox.hidden = false;
+                return;
+            }
+            startButton.hidden = true;
+            scanner = scanner || new Html5Qrcode('qr-reader');
+            scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: 240 }, function (text) {
+                // Show the ticket; checking in is a separate button press.
+                scanner.stop().finally(function () {
+                    window.location.href = scannerUrl + '?code=' + encodeURIComponent(text.slice(0, 1000));
+                });
+            }, function () {}).catch(function () {
+                startButton.hidden = false;
+                errorBox.textContent = '{% translate "Camera unavailable. Browsers only allow the camera on HTTPS pages. Type the code instead." as m2 %}{{ m2|escapejs }}';
+                errorBox.hidden = false;
             });
         }
-    }
 
-    function onScanFailure(error) {
-        // Silent fail (this fires constantly while searching for a QR code)
-    }
-
-    const html5QrCode = new Html5Qrcode("qr-reader");
-    html5QrCode.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: 250 },
-        onScanSuccess,
-        onScanFailure
-    ).catch(err => {
-        document.getElementById('qr-reader').innerHTML = `
-            <div class="alert alert-danger">
-                <i class="bi bi-exclamation-triangle-fill fs-3 d-block mb-2"></i>
-                <b>Camera Blocked or Unavailable.</b><br>
-                Browsers block cameras on non-HTTPS connections. Please ensure you are accessing this page via a secure HTTPS URL (e.g., https://yourdomain.com).
-            </div>
-        `;
-    });
-
-    // 2. Manual Entry Fallback
-    document.getElementById('manual-scan-form').addEventListener('submit', function(e) {
-        e.preventDefault();
-        const code = document.getElementById('manual-code').value;
-        sendScanToServer(`REF: ${code}`); // Format it so Django can parse it
-        this.reset();
-    });
+        startButton.addEventListener('click', startCamera);
+        {% if not result %}startCamera();{% endif %}
+    })();
 </script>
 {% endblock %}

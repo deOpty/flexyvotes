@@ -54,7 +54,9 @@ PERMISSIONS = {
     'org.billing': 'Manage subscription and invoices',
     'support.view': 'View support tickets',
     'support.manage': 'Respond to support tickets',
-    'ticket.manage': 'Manage event tickets and check-in',
+    'ticket.manage': 'Manage ticket types, prices and the guest list',
+    'ticket.checkin': 'Scan tickets and check attendees in',
+    'ticket.sales': 'View ticket sales and ticket revenue',
     'store.manage': 'Manage the merchandise store',
     'platform.admin': 'Platform administration',
 }
@@ -70,6 +72,9 @@ _ORG_ADMIN = ALL_PERMISSIONS - {'platform.admin', 'store.manage'}
 ORGANIZER_ROLE_PERMISSIONS = frozenset({
     'election.create', 'election.view', 'election.edit', 'election.submit',
     'candidate.create', 'candidate.edit', 'results.view', 'vote.view',
+    # Door check-in and ticket sales for their own events (ticket types and
+    # prices stay with administrators: ticket.manage).
+    'ticket.checkin', 'ticket.sales',
 })
 
 ROLE_DEFINITIONS = {
@@ -82,7 +87,8 @@ ROLE_DEFINITIONS = {
         'election.publish', 'election.pause', 'election.close', 'election.reschedule', 'election.archive',
         'election.freeze',
         'candidate.create', 'candidate.edit', 'voter.view', 'voter.import', 'voter.edit', 'voter.credentials',
-        'vote.view', 'results.view', 'results.tally', 'pricing.manage', 'ticket.manage', 'audit.view',
+        'vote.view', 'results.view', 'results.tally', 'pricing.manage', 'ticket.manage', 'ticket.checkin',
+        'ticket.sales', 'audit.view',
         'dispute.view', 'incident.manage', 'payment.view',
     }),
     'ELECTION_REVIEWER': ('Election Reviewer', 'Independently approves election configurations and sensitive actions.', {
@@ -90,18 +96,18 @@ ROLE_DEFINITIONS = {
     }),
     'ELECTION_OFFICER': ('Election Officer', 'Runs polling operations: voter assistance and credentials.', {
         'election.view', 'election.pause', 'voter.view', 'voter.edit', 'voter.credentials', 'vote.view',
-        'incident.manage', 'dispute.view', 'support.view',
+        'incident.manage', 'dispute.view', 'support.view', 'ticket.checkin',
     }),
     'ELECTION_AUDITOR': ('Election Auditor', 'Read-only independent oversight, including recounts.', {
         'election.view', 'voter.view', 'vote.view', 'results.view', 'results.recount', 'audit.view',
-        'payment.view', 'fraud.view', 'dispute.view',
+        'payment.view', 'fraud.view', 'dispute.view', 'ticket.sales',
     }),
     'CANDIDATE_MANAGER': ('Candidate Manager', 'Maintains candidate profiles.', {
         'election.view', 'candidate.create', 'candidate.edit',
     }),
     'FINANCE_OFFICER': ('Finance Officer', 'Payments, refunds, reconciliation and billing.', {
         'election.view', 'payment.view', 'payment.reconcile', 'refund.create', 'refund.approve',
-        'pricing.manage', 'org.billing', 'vote.view',
+        'pricing.manage', 'org.billing', 'vote.view', 'ticket.sales',
     }),
     'SUPPORT_AGENT': ('Support Agent', 'Handles voter and organizer support requests.', {
         'election.view', 'voter.view', 'payment.view', 'support.view', 'support.manage',
@@ -287,8 +293,11 @@ def event_permission_required(perm, lookup='event_id'):
     """View decorator: load voting.Event from the URL kwarg and require perm.
 
     The loaded event is passed to the view as ``event`` (replacing the id).
-    Missing permission returns 403 and is written to the audit log.
+    Missing permission returns 403 and is written to the audit log. ``perm``
+    may be a tuple: any one of the permissions is enough.
     """
+    perms = (perm,) if isinstance(perm, str) else tuple(perm)
+    label = ' or '.join(perms)
 
     def decorator(view):
         @wraps(view)
@@ -302,9 +311,9 @@ def event_permission_required(perm, lookup='event_id'):
 
                 return redirect_to_login(request.get_full_path())
             event = get_object_or_404(Event, pk=kwargs.pop(lookup))
-            if not has_perm(request.user, perm, event):
+            if not any(has_perm(request.user, p, event) for p in perms):
                 audit.record('ACCESS_DENIED', request=request, event=event, result='DENIED',
-                             summary=f'Missing {perm} on election {event.pk}', metadata={'permission': perm})
+                             summary=f'Missing {label} on election {event.pk}', metadata={'permission': label})
                 raise PermissionDenied
             return view(request, *args, event=event, **kwargs)
 

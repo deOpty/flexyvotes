@@ -3,7 +3,7 @@
 {% block title %}{% translate "Blocklist" %}{% endblock %}
 {% block console %}
 <h1 class="h3 fw-bold text-wine">{% translate "Blocklist" %}</h1>
-<p class="text-muted">{% translate "Blocklisted attributes add +60 to the risk score (anonymizer ranges +25). Emails and phones are stored as keyed hashes." %}</p>
+<p class="text-muted">{% translate "Blocklisted attributes add the 'Blocklisted' weight to the risk score (anonymizer ranges add the 'Tor / VPN / proxy' weight; both set in Fraud settings). Emails and phones are stored as keyed hashes." %}</p>
 <div class="row g-3">
     <div class="col-lg-8"><div class="panel"><table class="table table-sm align-middle"><thead><tr><th>{% translate "Type" %}</th><th>{% translate "Value" %}</th><th>{% translate "Applies to" %}</th><th>{% translate "Reason" %}</th><th></th></tr></thead>
     <tbody>{% for e in entries %}<tr><td>{{ e.get_kind_display }}</td><td class="mono small">{{ e.value|truncatechars:40 }}</td><td class="small">{% if e.organization %}{{ e.organization.name }}{% else %}{% translate "All organizations" %}{% endif %}</td><td class="small">{{ e.reason }}</td><td><form method="post">{% csrf_token %}<input type="hidden" name="action" value="deactivate"><input type="hidden" name="entry" value="{{ e.pk }}"><button class="btn btn-sm btn-outline-secondary">{% translate "Remove" %}</button></form></td></tr>{% empty %}<tr><td colspan="5" class="text-muted">{% translate "Empty." %}</td></tr>{% endfor %}</tbody></table></div></div>

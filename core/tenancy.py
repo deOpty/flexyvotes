@@ -81,3 +81,78 @@ def revoke_role(assignment, actor, request=None):
     audit.record('ROLE_REVOKED', request=request, actor=actor, organization=organization, event=event, target=user,
                  summary=f'{role.name} revoked from {user.username}', metadata={'role': role.code})
     clear_cache(user)
+
+
+# ---------------------------------------------------------------------------
+# Assigning existing organizers to one event / election (platform admins)
+# ---------------------------------------------------------------------------
+# Organization-wide and platform roles make no sense on a single election.
+EVENT_ASSIGNMENT_EXCLUDED_ROLES = frozenset({'SUPER_ADMIN', 'VOTER', 'ORG_ADMIN'})
+
+
+class AssignmentError(ValueError):
+    pass
+
+
+def assignable_event_roles():
+    return Role.objects.exclude(code__in=EVENT_ASSIGNMENT_EXCLUDED_ROLES).order_by('name')
+
+
+def approved_organizers():
+    from django.contrib.auth import get_user_model
+
+    return get_user_model().objects.filter(is_active=True, profile__is_approved_organizer=True).order_by('username')
+
+
+def event_assignments(event):
+    """Role assignments scoped to exactly this election."""
+    return RoleAssignment.objects.filter(event=event).select_related('user', 'role', 'granted_by').order_by(
+        'user__username', 'role__name')
+
+
+def assign_to_event(event, user, role_code, actor, request=None):
+    """A platform admin gives an approved organizer ``role_code`` on one election,
+    e.g. to stand in for the main organizer. Returns the RoleAssignment."""
+    from django.core.exceptions import PermissionDenied
+
+    if not is_platform_admin(actor):
+        raise PermissionDenied('Only platform admins can assign organizers to elections.')
+    role = Role.objects.filter(code=role_code).exclude(code__in=EVENT_ASSIGNMENT_EXCLUDED_ROLES).first()
+    if role is None:
+        raise AssignmentError('Choose a valid role.')
+    if user is None or not approved_organizers().filter(pk=user.pk).exists():
+        raise AssignmentError('Only active, approved organizers can be assigned.')
+    if RoleAssignment.objects.filter(user=user, role=role, event=event).exists():
+        raise AssignmentError(f'{user.username} already has the {role.name} role on this election.')
+    with transaction.atomic():
+        assignment = grant_role(event.organization, user, role.code, actor, event=event, request=request)
+        audit.record('EVENT_ASSIGNMENT_GRANTED', request=request, actor=actor, event=event, target=user,
+                     summary=f'{user.username} assigned to "{event.title}" as {role.name}',
+                     metadata={'role': role.code, 'assignment': assignment.pk})
+        context = {'username': user.username, 'role': role.name, 'title': event.title, 'event_id': event.pk,
+                   'assigned_by': actor.get_username(), 'assigned': True}
+        transaction.on_commit(lambda: _notify_assignment(user, 'event_assigned', context, event))
+    return assignment
+
+
+def unassign_from_event(assignment, actor, request=None):
+    from django.core.exceptions import PermissionDenied
+
+    if not is_platform_admin(actor):
+        raise PermissionDenied('Only platform admins can remove organizers from elections.')
+    if assignment.event_id is None:
+        raise AssignmentError('That is not an election assignment.')
+    user, role, event = assignment.user, assignment.role, assignment.event
+    with transaction.atomic():
+        revoke_role(assignment, actor, request=request)
+        audit.record('EVENT_ASSIGNMENT_REVOKED', request=request, actor=actor, event=event, target=user,
+                     summary=f'{user.username} removed from "{event.title}" ({role.name})', metadata={'role': role.code})
+        context = {'username': user.username, 'role': role.name, 'title': event.title, 'event_id': event.pk,
+                   'assigned_by': actor.get_username(), 'assigned': False}
+        transaction.on_commit(lambda: _notify_assignment(user, 'event_unassigned', context, event))
+
+
+def _notify_assignment(user, template, context, event):
+    from notifications.service import notify_user
+
+    notify_user(user, template, context, event=event)

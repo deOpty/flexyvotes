@@ -7,7 +7,7 @@ from .captcha import provider_config
 # "Elections" highlighted on them, as it does on the election tabs.
 ELECTION_PAGES = frozenset({
     'edit_event', 'edit_category', 'edit_candidate', 'event_analytics', 'event_guestlist', 'event_scanner',
-    'create_ticket', 'edit_ticket', 'payments:pricing',
+    'event_ticket_sales', 'event_flyers', 'create_ticket', 'edit_ticket', 'payments:pricing',
 })
 
 

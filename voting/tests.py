@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from core.models import AuditEvent
@@ -124,7 +124,7 @@ class TicketTests(TestCase):
                                                       buyer_email='ama@x.com', paystack_reference='TK-ABC1234567',
                                                       status='Success')
 
-    def test_scanner_checks_in_once_and_requires_permission(self):
+    def test_scan_only_looks_up_and_check_in_is_explicit_once(self):
         url = reverse('process_scan', args=[self.event.pk])
         body = '{"text": "REF: TK-ABC1234567"}'
         make_user('intruder')
@@ -132,8 +132,19 @@ class TicketTests(TestCase):
         self.assertEqual(self.client.post(url, body, content_type='application/json').status_code, 403)
         self.client.logout()
         self.client.login(username='owner', password=PASSWORD)
-        self.assertEqual(self.client.post(url, body, content_type='application/json').status_code, 200)
-        self.assertEqual(self.client.post(url, body, content_type='application/json').status_code, 409)
+        # Scanning (twice) never checks anyone in.
+        self.assertEqual(self.client.post(url, body, content_type='application/json').json()['status'], 'valid')
+        self.assertEqual(self.client.post(url, body, content_type='application/json').json()['status'], 'valid')
+        issued = self.purchase.issued.get()
+        self.assertFalse(issued.is_checked_in)
+        # The Check in button does; a second press is refused.
+        checkin = reverse('ticket_checkin', args=[self.event.pk])
+        self.client.post(checkin, {'code': issued.code})
+        issued.refresh_from_db()
+        self.assertTrue(issued.is_checked_in)
+        response = self.client.post(checkin, {'code': issued.code}, follow=True)
+        self.assertContains(response, 'Already checked in')
+        self.assertEqual(self.client.post(url, body, content_type='application/json').json()['status'], 'used')
 
     def test_guestlist_export_is_formula_safe(self):
         TicketPurchase.objects.create(ticket=self.ticket, event=self.event, buyer_name='=cmd|calc', buyer_email='x@x.com',
@@ -260,6 +271,8 @@ class InterfaceRegressionTests(TestCase):
         self.assertIn(".alert[data-autodismiss]", js)
 
 
+# Pinned so the developer's own .env (support channels, address) cannot change the outcome.
+@override_settings(SUPPORT_PHONE='+233592999185', SUPPORT_WHATSAPP='', SUPPORT_EMAIL='', SUPPORT_ADDRESS='Kumasi, Ghana')
 class ContactDetailsTests(TestCase):
     def test_contact_page_shows_support_phone_as_click_to_call(self):
         response = self.client.get(reverse('contact'))

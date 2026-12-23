@@ -37,6 +37,10 @@ SUBJECTS = {
     'access_requested': 'Access request from {username}: {role}',
     'access_decided': 'Your access request was {decision}: {role}',
     'support_ticket': 'Support request {reference}: {subject}',
+    'event_assigned': 'You have been assigned to {title} as {role}',
+    'event_unassigned': 'Your {role} role on {title} was removed',
+    'ticket_delivery': 'Your tickets for {title}',
+    'ticket_forward': 'Your ticket for {title}',
 }
 
 

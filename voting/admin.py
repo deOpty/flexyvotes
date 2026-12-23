@@ -4,7 +4,8 @@ from django.contrib.auth.models import User
 
 from core import audit
 
-from .models import Candidate, Category, Event, Product, ProductCategory, Profile, Ticket, TicketPurchase, VoteTransaction
+from .models import (Candidate, Category, Event, EventSponsor, IssuedTicket, Product, ProductCategory, Profile, Ticket,
+                     TicketPurchase, VoteTransaction)
 
 
 @admin.register(Category)
@@ -36,6 +37,25 @@ class VoteTransactionAdmin(admin.ModelAdmin):
 
 admin.site.register(Ticket)
 admin.site.register(TicketPurchase)
+
+
+@admin.register(IssuedTicket)
+class IssuedTicketAdmin(admin.ModelAdmin):
+    """One row per admission. Check-ins happen in the console (audited), not here."""
+    list_display = ('code', 'event', 'ticket', 'seat', 'attendee_name', 'is_checked_in', 'checked_in_at', 'has_voted')
+    list_filter = ('is_checked_in', 'has_voted')
+    search_fields = ('code', 'attendee_name', 'purchase__paystack_reference', 'purchase__buyer_email')
+    readonly_fields = ('purchase', 'ticket', 'event', 'seat', 'code', 'is_checked_in', 'checked_in_at', 'checked_in_by',
+                       'has_voted', 'last_sent_to', 'created_at')
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(EventSponsor)
+class EventSponsorAdmin(admin.ModelAdmin):
+    list_display = ('name', 'event', 'display_order')
+    search_fields = ('name', 'event__title')
 admin.site.register(ProductCategory)
 
 

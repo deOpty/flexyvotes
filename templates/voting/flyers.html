@@ -1,0 +1,111 @@
+{% extends 'console/base.html' %}
+{% load i18n fv %}
+{% block title %}{% translate "Flyers & export" %} | {{ event.title }}{% endblock %}
+{% block console %}
+{% election_header event 'flyers' %}
+<div class="row g-4">
+    <div class="col-lg-7">
+        <div class="panel">
+            <h2 class="h5 fw-bold">{% translate "Export contestants" %}</h2>
+            <p class="small text-muted">{% if can_see_votes %}{% translate "Category, name, nominee code, status, affiliation, voting link and vote counts." %}{% else %}{% translate "Category, name, nominee code, status, affiliation and voting link." %}{% endif %}</p>
+            <div class="d-flex flex-wrap gap-2">
+                <a class="btn btn-sm btn-outline-wine" href="{% url 'export_contestants' event.pk %}?format=csv"><i class="bi bi-filetype-csv me-1" aria-hidden="true"></i>{% translate "Download CSV" %}</a>
+                <a class="btn btn-sm btn-outline-wine" href="{% url 'export_contestants' event.pk %}?format=xlsx"><i class="bi bi-file-earmark-excel me-1" aria-hidden="true"></i>{% translate "Download Excel" %}</a>
+            </div>
+        </div>
+
+        <div class="panel">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <h2 class="h5 fw-bold mb-0">{% translate "Contestant flyers" %}</h2>
+                {% if contestants %}<a class="btn btn-sm btn-wine" href="{% url 'flyers_zip' event.pk %}"><i class="bi bi-file-zip me-1" aria-hidden="true"></i>{% blocktranslate count n=contestants|length %}Download all {{ n }} flyer (ZIP){% plural %}Download all {{ n }} flyers (ZIP){% endblocktranslate %}</a>{% endif %}
+            </div>
+            <p class="small text-muted">{% translate "PNG flyers (1080 × 1350) in the event's theme colours, with its logo, background and sponsors, the contestant's photo, category and nominee code, and how to vote: a QR code and link to the contestant's voting page, the price per vote, the voting dates and the USSD dial code when one is set. The ZIP has one folder per category. Withdrawn and disqualified contestants are left out." %}</p>
+            {% if categories or uncategorized %}
+            <ul class="list-group mb-3">
+                {% for c in categories %}{% if c.n %}
+                <li class="list-group-item d-flex justify-content-between align-items-center">
+                    <span>{{ c.name }} <span class="text-muted small">({{ c.n }})</span></span>
+                    <a class="btn btn-sm btn-outline-secondary" href="{% url 'flyers_zip' event.pk %}?category={{ c.pk }}">{% translate "ZIP" %}</a>
+                </li>
+                {% endif %}{% endfor %}
+                {% if uncategorized %}
+                <li class="list-group-item d-flex justify-content-between align-items-center">
+                    <span>{% translate "Uncategorized" %} <span class="text-muted small">({{ uncategorized }})</span></span>
+                    <a class="btn btn-sm btn-outline-secondary" href="{% url 'flyers_zip' event.pk %}?category=none">{% translate "ZIP" %}</a>
+                </li>
+                {% endif %}
+            </ul>
+            {% endif %}
+            <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+                <thead><tr><th>{% translate "Contestant" %}</th><th>{% translate "Category" %}</th><th>{% translate "Code" %}</th><th></th></tr></thead>
+                <tbody>
+                {% for c in contestants %}
+                <tr>
+                    <td class="fw-semibold">{{ c.name }}</td>
+                    <td class="small">{{ c.category.name|default:_("Uncategorized") }}</td>
+                    <td>{% if c.nominee_code %}<span class="badge bg-dark">{{ c.nominee_code }}</span>{% endif %}</td>
+                    <td class="text-end text-nowrap">
+                        <a class="btn btn-sm btn-outline-secondary" href="{% url 'candidate_flyer' event.pk c.pk %}?inline=1" target="_blank" rel="noopener">{% translate "Preview" %}</a>
+                        <a class="btn btn-sm btn-outline-wine" href="{% url 'candidate_flyer' event.pk c.pk %}">{% translate "PNG" %}</a>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="4" class="text-muted">{% translate "No contestants yet. Add them on the Categories & contestants tab." %}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table></div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        {% if contestants %}
+        <div class="panel text-center">
+            <h2 class="h6 fw-bold text-start">{% translate "Sample" %}</h2>
+            <img src="{% url 'candidate_flyer' event.pk contestants.0.pk %}?inline=1" alt="{% blocktranslate with name=contestants.0.name %}Flyer preview for {{ name }}{% endblocktranslate %}" class="img-fluid rounded-3 shadow-sm" loading="lazy" width="1080" height="1350">
+        </div>
+        {% endif %}
+
+        {% if can_brand %}
+        <div class="panel">
+            <h2 class="h5 fw-bold">{% translate "Branding" %}</h2>
+            <p class="small text-muted">{% url 'edit_event' event.pk as details_url %}{% blocktranslate %}Colours and the background image come from the event theme on the <a href="{{ details_url }}">Details</a> tab.{% endblocktranslate %}</p>
+            <form method="post" enctype="multipart/form-data" class="mb-3">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="branding">
+                <label class="form-label small fw-semibold" for="logo">{% translate "Event logo" %}</label>
+                {% if event.logo %}<div class="mb-2"><img src="{{ event.logo.url }}" alt="{% translate 'Current logo' %}" style="max-height: 60px;" class="bg-light p-1 rounded"></div>{% endif %}
+                <input type="file" id="logo" name="logo" accept="image/png,image/jpeg,image/webp" class="form-control form-control-sm mb-1">
+                {% if event.logo %}<div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="remove_logo" name="remove_logo" value="1"><label class="form-check-label small" for="remove_logo">{% translate "Remove the logo" %}</label></div>{% endif %}
+                <label class="form-label small fw-semibold mt-2" for="ussd_code">{% translate "USSD dial code" %}</label>
+                <input type="text" id="ussd_code" name="ussd_code" value="{{ event.ussd_code }}" maxlength="40" class="form-control form-control-sm" placeholder="{{ platform_ussd|default:'*920*123#' }}" aria-describedby="ussd-help">
+                <div id="ussd-help" class="form-text">{% if platform_ussd %}{% blocktranslate %}Blank uses the platform code {{ platform_ussd }}.{% endblocktranslate %}{% else %}{% translate "Blank: flyers show only the web link (no platform code is set)." %}{% endif %}</div>
+                <button type="submit" class="btn btn-sm btn-wine mt-2">{% translate "Save branding" %}</button>
+            </form>
+
+            <h3 class="h6 fw-bold">{% blocktranslate %}Sponsors (up to {{ max_sponsors }}){% endblocktranslate %}</h3>
+            <ul class="list-group mb-2">
+                {% for s in sponsors %}
+                <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                    <span class="d-flex align-items-center gap-2"><img src="{{ s.logo.url }}" alt="" style="max-height: 32px; max-width: 80px;">{{ s.name }}</span>
+                    <form method="post">{% csrf_token %}<input type="hidden" name="action" value="remove_sponsor"><input type="hidden" name="sponsor_id" value="{{ s.pk }}"><button type="submit" class="btn btn-sm btn-outline-danger">{% translate "Remove" %}</button></form>
+                </li>
+                {% empty %}
+                <li class="list-group-item text-muted small">{% translate "No sponsors yet." %}</li>
+                {% endfor %}
+            </ul>
+            {% if sponsors|length < max_sponsors %}
+            <form method="post" enctype="multipart/form-data">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="add_sponsor">
+                <label class="form-label small" for="sponsor-name">{% translate "Sponsor name" %}</label>
+                <input type="text" id="sponsor-name" name="name" maxlength="120" required class="form-control form-control-sm mb-2">
+                <label class="form-label small" for="sponsor-logo">{% translate "Sponsor logo" %}</label>
+                <input type="file" id="sponsor-logo" name="logo" accept="image/png,image/jpeg,image/webp" required class="form-control form-control-sm mb-2">
+                <button type="submit" class="btn btn-sm btn-outline-wine">{% translate "Add sponsor" %}</button>
+            </form>
+            {% endif %}
+        </div>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

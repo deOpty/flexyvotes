@@ -361,6 +361,11 @@ PAYSTACK_BASE_URL = env('PAYSTACK_BASE_URL', 'https://api.paystack.co')
 # is off (see core.checks).
 PAYMENTS_FAKE_GATEWAY = env_bool('PAYMENTS_FAKE_GATEWAY', DEBUG and not PAYSTACK_SECRET_KEY)
 PAYMENT_ABANDON_AFTER_MINUTES = env_int('PAYMENT_ABANDON_AFTER_MINUTES', 30)
+# Paystack requires an email on every transaction. Payers who give only a
+# phone number are sent to Paystack as <phone digits>@<this domain>. Blank =
+# the SITE_URL domain (falls back to flexyvotes.com when SITE_URL is an IP or
+# localhost). Use a domain you control so receipts never reach a stranger.
+PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN = (env('PAYSTACK_PLACEHOLDER_EMAIL_DOMAIN', '') or '').lstrip('@').lower()
 REFUND_DUAL_APPROVAL_THRESHOLD = env('REFUND_DUAL_APPROVAL_THRESHOLD', '500')
 
 # Africa's Talking (SMS + USSD)
@@ -372,6 +377,9 @@ AT_SENDER_ID = env('AT_SENDER_ID')
 # what stops forged USSD sessions.
 USSD_CALLBACK_TOKEN = env('USSD_CALLBACK_TOKEN')
 USSD_ALLOWED_IPS = env_list('USSD_ALLOWED_IPS')
+# Dial code printed on contestant flyers ("Dial *920*123# ..."). Each event
+# can override it; blank everywhere = flyers show the web link only.
+USSD_DIAL_CODE = (env('USSD_DIAL_CODE', '') or '').strip()
 
 # WhatsApp Cloud API (optional notification channel)
 WHATSAPP_TOKEN = env('WHATSAPP_TOKEN')

@@ -53,6 +53,7 @@ urlpatterns = [
     path('console/elections/<int:event_id>/incidents/<int:incident_id>/', console.incident_detail, name='console_incident'),
     path('console/elections/<int:event_id>/evidence/<int:item_id>/', console.evidence_download, name='console_evidence'),
     path('console/elections/<int:event_id>/audit/', console.audit_log, name='console_audit'),
+    path('console/elections/<int:event_id>/team/', console.team, name='console_team'),
     path('console/elections/<int:event_id>/monitor/', console.monitor, name='console_monitor'),
     path('console/elections/<int:event_id>/monitor/data/', console.monitor_data, name='console_monitor_data'),
     path('console/organizations/<int:org_id>/constituencies/', console.constituencies, name='constituencies'),

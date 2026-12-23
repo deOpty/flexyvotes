@@ -1,145 +1,101 @@
 {% extends 'voting/base.html' %}
 
 {% block content %}
-<div class="row justify-content-center mt-5" style="--primary: {{ purchase.ticket.event.primary_color }}; --accent: {{ purchase.ticket.event.accent_color }};">
-    <div class="col-md-8">
+<div class="container my-5" style="--primary: {{ event.primary_color }}; --accent: {{ event.accent_color }};">
+    <div class="row justify-content-center">
+        <div class="col-lg-10">
 
-        <!-- Dynamic Success/Retrieval Alert -->
-        {% if just_paid %}
-        <div class="alert alert-success text-center mb-4 reveal">
-            <h4 class="mb-0"><i class="bi bi-check-circle-fill me-2"></i>Payment Successful!</h4>
-        </div>
-        {% else %}
-        <div class="alert alert-info text-center mb-4 reveal">
-            <h4 class="mb-0"><i class="bi bi-shield-check me-2"></i>Ticket Retrieved Successfully!</h4>
-        </div>
-        {% endif %}
+            {% if just_paid %}
+            <div class="alert alert-success text-center mb-4 reveal" role="status">
+                <h1 class="h4 mb-0"><i class="bi bi-check-circle-fill me-2" aria-hidden="true"></i>Payment successful: your {{ purchase.quantity }} ticket{{ purchase.quantity|pluralize }} {{ purchase.quantity|pluralize:"is,are" }} ready</h1>
+            </div>
+            {% else %}
+            <div class="alert alert-info text-center mb-4 reveal" role="status">
+                <h1 class="h4 mb-0"><i class="bi bi-shield-check me-2" aria-hidden="true"></i>Your tickets</h1>
+            </div>
+            {% endif %}
 
-        <!-- The Ticket Container (We will capture this) -->
-        <div id="ticket-download" class="card shadow-lg border-0 rounded-4xl overflow-hidden">
-
-            <!-- Top Banner (Ticket Image or Event Image) -->
-            <div class="text-white p-4 p-md-5 position-relative" style="background-color: var(--primary);">
-                {% if purchase.ticket.image %}
-                    <div class="position-absolute top-0 start-0 w-100 h-100" style="background-image: url('{{ purchase.ticket.image.url }}'); background-size: cover; background-position: center; opacity: 0.4;"></div>
-                {% elif purchase.ticket.event.event_image %}
-                    <div class="position-absolute top-0 start-0 w-100 h-100" style="background-image: url('{{ purchase.ticket.event.event_image.url }}'); background-size: cover; background-position: center; opacity: 0.4;"></div>
-                {% endif %}
-                <div class="position-relative d-flex justify-content-between align-items-center">
+            <!-- Order summary -->
+            <section class="card border-0 shadow-sm rounded-4 mb-4" aria-labelledby="order-heading">
+                <div class="card-body p-4 d-flex flex-wrap gap-4 justify-content-between align-items-center">
                     <div>
-                        <span class="tiny text-uppercase fw-bold d-block mb-1" style="color: var(--accent); letter-spacing: 0.12em; opacity: 0.9;">E-Ticket</span>
-                        <h3 class="fw-bold mb-0" style="color: var(--accent);">{{ purchase.ticket.event.title }}</h3>
-                        <small style="color: #fff; opacity: 0.9;"><i class="bi bi-calendar-event me-1"></i>{{ purchase.ticket.event.start_date|date:"F j, Y, g:i A" }}</small>
+                        <h2 id="order-heading" class="h5 fw-bold mb-1" style="color: var(--primary);">{{ event.title }}</h2>
+                        <p class="text-muted small mb-0"><i class="bi bi-calendar-event me-1" aria-hidden="true"></i>{{ event.start_date|date:"l, F j, Y, g:i A" }}</p>
                     </div>
-                    <i class="bi bi-ticket-perforated-fill fs-1" style="color: var(--accent); opacity: 0.85;"></i>
+                    <dl class="row small mb-0 g-2" style="min-width: 280px;">
+                        <dt class="col-5 text-muted fw-normal">Order</dt><dd class="col-7 mb-0 font-monospace">{{ purchase.paystack_reference }}</dd>
+                        <dt class="col-5 text-muted fw-normal">Ticket type</dt><dd class="col-7 mb-0">{{ purchase.ticket.name }}</dd>
+                        <dt class="col-5 text-muted fw-normal">Tickets</dt><dd class="col-7 mb-0">{{ purchase.quantity }}</dd>
+                        <dt class="col-5 text-muted fw-normal">Paid</dt><dd class="col-7 mb-0">{{ event.currency }} {{ purchase.expected_amount }}</dd>
+                    </dl>
                 </div>
+            </section>
+
+            <div class="alert alert-light border small mb-4">
+                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
+                Every ticket below has its own code and QR and admits <strong>one person once</strong>. Send each ticket to the person who will use it: download the image, share its link, or email it.
+                {% if emailed_to %}We are also emailing all {{ purchase.quantity }} ticket{{ purchase.quantity|pluralize }} to <strong>{{ emailed_to }}</strong>.{% endif %}
+                Keep the order reference to find your tickets again on the Tickets page.
             </div>
 
-            <!-- Ticket Body -->
-            <div class="card-body p-0">
-                <div class="row g-0 align-items-center">
-
-                    <!-- Left: Buyer Info -->
-                    <div class="col-md-8 p-4 p-md-5 border-end border-2 border-dashed">
-                        <small class="text-muted text-uppercase fw-bold" style="letter-spacing: 2px; font-size: 0.7rem;">Official Guest Pass</small>
-                        <h4 class="fw-bold text-dark mb-0 mt-1">{{ purchase.buyer_name|default:"Valued Guest" }}</h4>
-
-                        <div class="d-flex justify-content-between mt-4 pt-2">
-                            <div>
-                                <small class="text-muted d-block text-uppercase" style="font-size: 0.7rem; letter-spacing: 1px;">Ticket Type</small>
-                                <span class="fw-bold text-dark fs-5">{{ purchase.ticket.name }}</span>
-                            </div>
-                            <div>
-                                <small class="text-muted d-block text-uppercase" style="font-size: 0.7rem; letter-spacing: 1px;">Quantity</small>
-                                <span class="fw-bold text-dark fs-5">{{ purchase.quantity }}</span>
+            <div class="row g-4">
+                {% for card in cards %}
+                {% with t=card.ticket %}
+                <div class="col-md-6">
+                    <article class="card border-0 shadow-lg rounded-4xl overflow-hidden h-100" aria-labelledby="ticket-{{ t.code }}-title">
+                        <div class="p-4 text-white" style="background-color: var(--primary);">
+                            <div class="d-flex justify-content-between align-items-start gap-2">
+                                <div>
+                                    <span class="tiny text-uppercase fw-bold d-block" style="color: var(--accent); letter-spacing: .12em;">Ticket {{ t.seat }} of {{ purchase.quantity }}</span>
+                                    <h3 id="ticket-{{ t.code }}-title" class="h5 fw-bold mb-0 text-white">{{ t.attendee_name|default:purchase.buyer_name|default:"Guest" }}</h3>
+                                    <span class="small" style="opacity: .9;">{{ t.ticket.name }}</span>
+                                </div>
+                                <i class="bi bi-ticket-perforated-fill fs-2" style="color: var(--accent);" aria-hidden="true"></i>
                             </div>
                         </div>
-                    </div>
-
-                    <!-- Right: QR Code -->
-                    <div class="col-md-4 text-center p-4 bg-light">
-                        <img src="data:image/png;base64,{{ qr_code_base64 }}" alt="QR Code" style="width: 140px; height: 140px;" class="img-fluid shadow-sm p-2 bg-white rounded-4 mb-2">
-                        <small class="text-muted d-block fw-bold text-uppercase" style="font-size: 0.7rem; letter-spacing: 1px;"><i class="bi bi-qr-code-scan me-1"></i>Scan at Entrance</small>
-                    </div>
+                        <div class="card-body p-4 text-center">
+                            <img src="{{ card.qr }}" alt="QR code for ticket {{ t.code }}" width="180" height="180" class="img-fluid bg-white p-2 rounded-3 shadow-sm mb-2">
+                            <p class="font-monospace fw-bold fs-5 mb-1">{{ t.code }}</p>
+                            {% if t.is_checked_in %}<p class="badge bg-secondary mb-2">Already checked in</p>{% endif %}
+                            <div class="d-flex flex-wrap gap-2 justify-content-center mt-2">
+                                <a class="btn btn-wine btn-sm" href="{% url 'e_ticket_png' t.code %}"><i class="bi bi-download me-1" aria-hidden="true"></i>Download PNG</a>
+                                <a class="btn btn-outline-secondary btn-sm" href="{{ card.link }}"><i class="bi bi-box-arrow-up-right me-1" aria-hidden="true"></i>Open ticket page</a>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" data-copy="{{ card.link }}"><i class="bi bi-link-45deg me-1" aria-hidden="true"></i><span>Copy link</span></button>
+                            </div>
+                            <form method="post" action="{% url 'send_ticket_email' %}" class="mt-3 text-start">
+                                {% csrf_token %}
+                                <input type="hidden" name="code" value="{{ t.code }}">
+                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                <label class="form-label small text-muted mb-1" for="send-{{ t.code }}">Email this ticket to</label>
+                                <div class="input-group input-group-sm">
+                                    <input type="email" class="form-control" id="send-{{ t.code }}" name="email" placeholder="guest@example.com" required autocomplete="email">
+                                    <button class="btn btn-outline-wine" type="submit">Send</button>
+                                </div>
+                                {% if t.last_sent_to %}<p class="form-text mb-0">Last emailed to {{ t.last_sent_to }}</p>{% endif %}
+                            </form>
+                        </div>
+                    </article>
                 </div>
+                {% endwith %}
+                {% endfor %}
             </div>
 
-            <!-- Bottom Stub -->
-            <div class="p-3 text-center" style="background-color: var(--primary);">
-                <span class="small fw-bold d-block text-uppercase" style="color: var(--accent); letter-spacing: 0.08em;">FlexyVotes Event Ticket</span>
-                <small class="d-block mt-1" style="color: #fff; opacity: 0.9;">
-                    To verify, go to the Tickets page and enter code: <b>{{ purchase.paystack_reference }}</b>
-                </small>
+            <div class="text-center mt-4">
+                <a href="{% url 'verify_ticket' %}" class="btn btn-outline-secondary me-2"><i class="bi bi-shield-check me-1" aria-hidden="true"></i>Check a ticket</a>
+                <a href="{% url 'event_detail' event.id %}" class="btn btn-outline-secondary">Back to event</a>
             </div>
         </div>
-
-        <!-- Action Buttons (Hidden initially, shown after 2.5s) -->
-        <div id="action-buttons" class="text-center mt-4" style="display: none;">
-            <button type="button" id="download-ticket-btn" class="btn btn-wine px-4 py-2 fw-bold"><i class="bi bi-download me-2"></i> Download Ticket</button>
-            <a href="{% url 'event_detail' purchase.ticket.event.id %}" class="btn btn-outline-secondary px-4 py-2 ms-2">Back to Event</a>
-        </div>
-
-        <!-- Email Sending Alert (Hidden by default, hidden for USSD users) -->
-        {% if just_paid and not purchase.buyer_email|slice:"-10:" == "@ussd.vote" %}
-        <div id="email-alert" class="alert alert-info mt-4 text-center" style="display: none;">
-            <i class="bi bi-envelope-fill me-2"></i> A copy of this ticket has been sent to <b>{{ purchase.buyer_email }}</b>
-        </div>
-        {% endif %}
-
     </div>
 </div>
-
-<!-- html2canvas library -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" integrity="sha384-ZZ1pncU3bQe8y31yfZdMFdSpttDoPmOZg2wguVK9almUodir1PghgT0eY7Mrty8H" crossorigin="anonymous" nonce="{{ csp_nonce }}"></script>
 <script nonce="{{ csp_nonce }}">
-    // 1. Capture and Download the Ticket
-    function downloadTicket() {
-        const ticketElement = document.getElementById('ticket-download');
-        html2canvas(ticketElement, { useCORS: true, allowTaint: true }).then(canvas => {
-            const link = document.createElement('a');
-            link.download = 'FlexyVotes_Ticket.png';
-            link.href = canvas.toDataURL('image/png');
-            link.click();
-        }).catch(err => console.error("Download Capture Error:", err));
-    }
-
-    // 2. Automatically send the email ONLY IF just_paid is true
-    document.getElementById('download-ticket-btn').addEventListener('click', downloadTicket);
-    window.onload = function() {
-        const ticketElement = document.getElementById('ticket-download');
-        const reference = '{{ purchase.paystack_reference }}';
-
-        // Show buttons after 2.5 seconds regardless
-        setTimeout(function() {
-            document.getElementById('action-buttons').style.display = 'block';
-        }, 2500);
-
-        // Only run email capture script if this is a fresh payment
-        {% if just_paid %}
-            setTimeout(function() {
-                html2canvas(ticketElement, { useCORS: true, allowTaint: true }).then(canvas => {
-                    const imageData = canvas.toDataURL('image/png');
-
-                    fetch('/ticket/send-email/', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'X-CSRFToken': '{{ csrf_token }}'
-                        },
-                        body: JSON.stringify({
-                            image: imageData,
-                            reference: reference
-                        })
-                    }).then(response => {
-                        if(response.ok) {
-                            const emailAlert = document.getElementById('email-alert');
-                            if(emailAlert) emailAlert.style.display = 'block';
-                        }
-                    }).catch(err => console.error("Fetch Error:", err));
-
-                }).catch(err => console.error("Email Capture Error:", err));
-            }, 1500);
-        {% endif %}
-    };
+    document.querySelectorAll('[data-copy]').forEach(function (button) {
+        button.addEventListener('click', function () {
+            var label = button.querySelector('span');
+            navigator.clipboard.writeText(button.dataset.copy).then(function () {
+                label.textContent = 'Copied';
+                setTimeout(function () { label.textContent = 'Copy link'; }, 2000);
+            }).catch(function () { window.prompt('Copy this link', button.dataset.copy); });
+        });
+    });
 </script>
 {% endblock %}

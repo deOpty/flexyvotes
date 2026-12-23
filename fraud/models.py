@@ -50,6 +50,43 @@ class FraudEvent(models.Model):
         return f'{self.kind} {self.score} {self.decision}'
 
 
+class FraudSettings(models.Model):
+    """Platform-wide risk-engine settings edited by platform admins (single row).
+    Missing keys in ``weights`` / ``limits`` use the defaults in fraud.config."""
+
+    SINGLETON_ID = 1
+
+    monitor_threshold = models.PositiveSmallIntegerField()
+    challenge_threshold = models.PositiveSmallIntegerField()
+    hold_threshold = models.PositiveSmallIntegerField()
+    flag_proxies = models.BooleanField(default=True)
+    weights = models.JSONField(default=dict, blank=True)
+    limits = models.JSONField(default=dict, blank=True)
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                   related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = verbose_name_plural = 'fraud settings'
+
+    def __str__(self):
+        return f'Fraud settings (monitor {self.monitor_threshold} / challenge {self.challenge_threshold} / hold {self.hold_threshold})'
+
+    def save(self, *args, **kwargs):
+        self.pk = self.SINGLETON_ID
+        super().save(*args, **kwargs)
+        from .config import invalidate
+
+        invalidate()
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        from .config import invalidate
+
+        invalidate()
+        return result
+
+
 class BlocklistEntry(models.Model):
     class Kind(models.TextChoices):
         IP = 'IP', 'IP address'

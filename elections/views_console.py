@@ -679,6 +679,43 @@ def evidence_download(request, event, item_id):
     return response
 
 
+@event_permission_required('election.view')
+def team(request, event):
+    """Platform admins assign existing organizers to this election with a chosen
+    role (item 5), so they can stand in for the admin or the main organizer."""
+    from core import tenancy
+    from core.models import RoleAssignment
+    from core.rbac import PERMISSIONS, is_platform_admin
+
+    if not is_platform_admin(request.user):
+        audit.record('ACCESS_DENIED', request=request, event=event, result='DENIED',
+                     summary=f'Team page of election {event.pk} needs a platform admin')
+        raise PermissionDenied
+    if request.method == 'POST':
+        try:
+            if request.POST.get('action') == 'remove':
+                assignment = get_object_or_404(RoleAssignment, pk=request.POST.get('assignment'), event=event)
+                tenancy.unassign_from_event(assignment, request.user, request)
+                messages.success(request, f'{assignment.user.username} no longer has the {assignment.role.name} role here.')
+            else:
+                user = tenancy.approved_organizers().filter(pk=request.POST.get('user') or 0).first()
+                assignment = tenancy.assign_to_event(event, user, request.POST.get('role'), request.user, request)
+                messages.success(request, f'{assignment.user.username} assigned as {assignment.role.name}. '
+                                          'They have been notified.')
+        except tenancy.AssignmentError as exc:
+            messages.error(request, str(exc))
+        return redirect('elections:console_team', event_id=event.pk)
+    context = _base_context(request, event, 'team')
+    roles = list(tenancy.assignable_event_roles())
+    context.update({
+        'assignments': tenancy.event_assignments(event),
+        'organizers': tenancy.approved_organizers(),
+        'roles': [{'role': role, 'labels': [PERMISSIONS[p] for p in sorted(role.permissions) if p in PERMISSIONS]}
+                  for role in roles],
+    })
+    return render(request, 'console/elections/team.html', context)
+
+
 @event_permission_required('audit.view')
 def audit_log(request, event):
     context = _base_context(request, event, 'audit')

@@ -1,0 +1,44 @@
+{# Public, read-only result of a ticket check. Context: result (voting.tickets.Lookup). #}
+{% if result %}
+<div class="mt-4 text-start" role="status" aria-live="polite">
+{% if not result.purchase %}
+    <div class="alert alert-danger mb-0">
+        <h2 class="h5 alert-heading mb-1"><i class="bi bi-x-octagon-fill me-2" aria-hidden="true"></i>Not a valid ticket</h2>
+        <p class="mb-0">{{ result.error }}</p>
+    </div>
+{% elif result.error %}
+    <div class="alert alert-danger mb-0">
+        <h2 class="h5 alert-heading mb-1"><i class="bi bi-x-octagon-fill me-2" aria-hidden="true"></i>Not valid</h2>
+        <p class="mb-0">{{ result.error }}</p>
+    </div>
+{% elif result.ticket %}
+    {% with t=result.ticket p=result.purchase %}
+    <div class="alert {% if t.is_checked_in %}alert-warning{% else %}alert-success{% endif %} mb-0">
+        <h2 class="h5 alert-heading mb-2">
+            {% if t.is_checked_in %}<i class="bi bi-exclamation-triangle-fill me-2" aria-hidden="true"></i>Genuine ticket, already used
+            {% else %}<i class="bi bi-check-circle-fill me-2" aria-hidden="true"></i>Valid ticket, not used yet{% endif %}
+        </h2>
+        <dl class="row small mb-2">
+            <dt class="col-4">Event</dt><dd class="col-8 mb-1">{{ p.event.title }}<br><span class="text-muted">{{ p.event.start_date|date:"D, M j, Y, g:i A" }}</span></dd>
+            <dt class="col-4">Attendee</dt><dd class="col-8 mb-1">{{ t.attendee_name|default:p.buyer_name|default:"Guest" }}</dd>
+            <dt class="col-4">Ticket</dt><dd class="col-8 mb-1">{{ t.ticket.name }} · ticket {{ t.seat }} of {{ p.quantity }}</dd>
+            <dt class="col-4">Code</dt><dd class="col-8 mb-1 font-monospace">{{ t.code }}</dd>
+            <dt class="col-4">Status</dt><dd class="col-8 mb-0">{% if t.is_checked_in %}Checked in {{ t.checked_in_at|date:"M j, Y, g:i A" }}{% else %}Not checked in{% endif %}</dd>
+        </dl>
+        <p class="small mb-0"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>Checking a ticket here never checks anyone in. Only event staff can check you in at the entrance.</p>
+    </div>
+    {% endwith %}
+{% else %}
+    {% with p=result.purchase %}
+    <div class="alert alert-success mb-0">
+        <h2 class="h5 alert-heading mb-2"><i class="bi bi-check-circle-fill me-2" aria-hidden="true"></i>Paid order {{ p.paystack_reference }}</h2>
+        <p class="small mb-2">{{ p.event.title }} · {{ p.ticket.name }} · {{ p.quantity }} ticket{{ p.quantity|pluralize }}, {{ result.remaining|length }} not used yet.</p>
+        <ul class="list-unstyled small mb-2">
+            {% for t in result.tickets %}<li>Ticket {{ t.seat }}: {{ t.attendee_name|default:p.buyer_name|default:"Guest" }}, {% if t.is_checked_in %}<strong>checked in</strong>{% else %}not checked in{% endif %}</li>{% endfor %}
+        </ul>
+        <p class="small mb-0"><i class="bi bi-info-circle me-1" aria-hidden="true"></i>This is an order reference. Each person needs their own ticket code to get in: open the order from the Tickets page to see them. Checking here never checks anyone in.</p>
+    </div>
+    {% endwith %}
+{% endif %}
+</div>
+{% endif %}

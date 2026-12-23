@@ -97,10 +97,12 @@
     {% if 'election.reschedule' in perms and event.status != 'ARCHIVED' %}<a href="{% url 'elections:console_schedule' event.pk %}" class="btn btn-sm btn-outline-wine">{% if event.status in ended_states %}{% translate "Restart voting" %}{% else %}{% translate "Change voting times" %}{% endif %}</a>{% endif %}
     <a href="{% url 'elections:console_ballot_preview' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Preview ballot" %}</a>
     {% if event.is_paid and 'vote.view' in perms %}<a href="{% url 'event_analytics' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Analytics" %}</a>{% endif %}
-    {% if 'ticket.manage' in perms %}
-    {% if event.tickets.exists %}<a href="{% url 'event_guestlist' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Guest list" %}</a><a href="{% url 'event_scanner' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Ticket scanner" %}</a>{% endif %}
-    <a href="{% url 'create_ticket' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Add ticket type" %}</a>
+    {% if event.tickets.exists %}
+    {% if 'ticket.manage' in perms or 'ticket.checkin' in perms or 'ticket.sales' in perms %}<a href="{% url 'event_guestlist' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Guest list" %}</a>{% endif %}
+    {% if 'ticket.manage' in perms or 'ticket.checkin' in perms %}<a href="{% url 'event_scanner' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Scan & check in" %}</a>{% endif %}
+    {% if 'ticket.manage' in perms or 'ticket.sales' in perms %}<a href="{% url 'event_ticket_sales' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Ticket sales" %}</a>{% endif %}
     {% endif %}
+    {% if 'ticket.manage' in perms %}<a href="{% url 'create_ticket' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Add ticket type" %}</a>{% endif %}
     <a href="{% url 'elections:verify' event.pk %}" class="btn btn-sm btn-outline-secondary">{% translate "Public verification page" %}</a>
 </div>
 {% endblock %}

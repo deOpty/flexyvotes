@@ -1,0 +1,88 @@
+{% extends 'console/base.html' %}
+{% load i18n fv %}
+{% block title %}{% translate "Ticket sales" %} | {{ event.title }}{% endblock %}
+{% block console %}
+{% election_header event 'tickets' %}
+{% include 'console/elections/_ticket_tools.html' with ticket_tool='sales' %}
+{% with s=sales t=sales.totals %}
+<form method="get" class="d-flex flex-wrap align-items-end gap-2 mb-3" aria-label="{% translate 'Filter by purchase date' %}">
+    <div><label class="form-label small mb-1" for="start">{% translate "From" %}</label><input type="date" id="start" name="start" value="{{ filters.start }}" class="form-control form-control-sm"></div>
+    <div><label class="form-label small mb-1" for="end">{% translate "To" %}</label><input type="date" id="end" name="end" value="{{ filters.end }}" class="form-control form-control-sm"></div>
+    <button class="btn btn-sm btn-outline-secondary" type="submit">{% translate "Apply" %}</button>
+    {% if filters.start or filters.end %}<a class="btn btn-sm btn-link" href="{% url 'event_ticket_sales' event.pk %}">{% translate "All time" %}</a>{% endif %}
+</form>
+
+<div class="row g-3 mb-4">
+    <div class="col-6 col-lg-2"><div class="card kpi p-3 h-100"><div class="kpi-label">{% translate "Tickets sold" %}</div><div class="kpi-value">{{ t.sold|number }}</div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi p-3 h-100"><div class="kpi-label">{% translate "Paid orders" %}</div><div class="kpi-value">{{ t.orders|number }}</div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi p-3 h-100"><div class="kpi-label">{% translate "Gross revenue" %}</div><div class="kpi-value">{{ t.gross|money:event.currency }}</div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi p-3 h-100"><div class="kpi-label">{% blocktranslate with p=t.fee_pct %}Platform fee ({{ p }}%){% endblocktranslate %}</div><div class="kpi-value">{{ t.fee|money:event.currency }}</div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi p-3 h-100"><div class="kpi-label">{% translate "Organizer payout" %}</div><div class="kpi-value">{{ t.payout|money:event.currency }}</div></div></div>
+    <div class="col-6 col-lg-2"><div class="card kpi p-3 h-100"><div class="kpi-label">{% translate "Checked in" %}</div><div class="kpi-value">{{ t.checked_in|number }} <span class="fs-6 text-muted">/ {{ s.issued_total|number }}</span></div></div></div>
+</div>
+<p class="small text-muted">{% blocktranslate with n=s.failed_orders %}Revenue counts paid orders only, at the price paid. {{ n }} failed or abandoned order(s) in this period are not counted.{% endblocktranslate %}</p>
+
+<div class="panel">
+    <h2 class="h5 fw-bold">{% translate "By ticket type" %}</h2>
+    <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+        <thead><tr><th>{% translate "Ticket type" %}</th><th class="text-end">{% translate "Price" %}</th><th class="text-end">{% translate "Sold" %}</th><th class="text-end">{% translate "Remaining" %}</th><th class="text-end">{% translate "Awaiting payment" %}</th><th class="text-end">{% translate "Checked in" %}</th><th class="text-end">{% translate "Revenue" %}</th></tr></thead>
+        <tbody>
+        {% for row in s.by_type %}
+        <tr>
+            <td class="fw-semibold">{{ row.ticket.name }}{% if not row.ticket.is_active %} <span class="badge bg-secondary">{% translate "Hidden" %}</span>{% endif %}</td>
+            <td class="text-end">{{ row.ticket.price|money:event.currency }}</td>
+            <td class="text-end">{{ row.sold|number }}</td>
+            <td class="text-end">{{ row.remaining|number }}</td>
+            <td class="text-end">{{ row.pending|number }}</td>
+            <td class="text-end">{{ row.checked_in|number }}</td>
+            <td class="text-end">{{ row.gross|money:event.currency }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="text-muted">{% translate "No ticket types yet." %}</td></tr>
+        {% endfor %}
+        </tbody>
+    </table></div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <div class="panel h-100">
+            <h2 class="h5 fw-bold">{% translate "By day" %}</h2>
+            <div class="table-responsive"><table class="table table-sm mb-0">
+                <thead><tr><th>{% translate "Date" %}</th><th class="text-end">{% translate "Orders" %}</th><th class="text-end">{% translate "Tickets" %}</th><th class="text-end">{% translate "Revenue" %}</th></tr></thead>
+                <tbody>
+                {% for row in s.by_day %}<tr><td>{{ row.day|date:"D, M j, Y" }}</td><td class="text-end">{{ row.orders|number }}</td><td class="text-end">{{ row.sold|number }}</td><td class="text-end">{{ row.gross|money:event.currency }}</td></tr>
+                {% empty %}<tr><td colspan="4" class="text-muted">{% translate "No sales yet." %}</td></tr>{% endfor %}
+                </tbody>
+            </table></div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="panel h-100">
+            <h2 class="h5 fw-bold">{% translate "By channel" %}</h2>
+            <div class="table-responsive"><table class="table table-sm mb-0">
+                <thead><tr><th>{% translate "Channel" %}</th><th class="text-end">{% translate "Orders" %}</th><th class="text-end">{% translate "Tickets" %}</th><th class="text-end">{% translate "Revenue" %}</th></tr></thead>
+                <tbody>
+                {% for row in s.by_method %}<tr><td>{{ row.purchase_method }}</td><td class="text-end">{{ row.orders|number }}</td><td class="text-end">{{ row.sold|number }}</td><td class="text-end">{{ row.gross|money:event.currency }}</td></tr>
+                {% empty %}<tr><td colspan="4" class="text-muted">{% translate "No sales yet." %}</td></tr>{% endfor %}
+                </tbody>
+            </table></div>
+        </div>
+    </div>
+</div>
+
+<div class="panel mt-4">
+    <h2 class="h5 fw-bold">{% translate "Latest paid orders" %}</h2>
+    <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+        <thead><tr><th>{% translate "Order" %}</th><th>{% translate "Buyer" %}</th><th>{% translate "Ticket type" %}</th><th class="text-end">{% translate "Tickets" %}</th><th class="text-end">{% translate "Amount" %}</th><th>{% translate "Channel" %}</th><th>{% translate "Purchased" %}</th></tr></thead>
+        <tbody>
+        {% for p in s.recent %}<tr>
+            <td class="font-monospace small">{{ p.paystack_reference }}</td><td>{{ p.buyer_name|default:"-" }}</td><td>{{ p.ticket.name }}</td>
+            <td class="text-end">{{ p.quantity|number }}</td><td class="text-end">{{ p.expected_amount|money:event.currency }}</td><td>{{ p.purchase_method }}</td>
+            <td class="small">{{ p.purchased_at|date:"M j, Y, g:i A" }}</td>
+        </tr>{% empty %}<tr><td colspan="7" class="text-muted">{% translate "No paid orders yet." %}</td></tr>{% endfor %}
+        </tbody>
+    </table></div>
+</div>
+{% endwith %}
+{% endblock %}

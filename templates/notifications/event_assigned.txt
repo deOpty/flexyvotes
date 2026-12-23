@@ -1,0 +1,6 @@
+{% autoescape off %}Hi {{ username }},
+
+{{ assigned_by }} assigned you to "{{ title }}" with the {{ role }} role, so you can help run it when the administrator or the main organizer is not available.
+
+Open the election: {{ site_url }}/console/elections/{{ event_id }}/
+{% endautoescape %}

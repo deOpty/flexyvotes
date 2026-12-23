@@ -112,9 +112,18 @@
                         <label class="form-label small fw-bold text-muted">Email Address</label>
                         <input type="email" name="email" class="form-control" placeholder="john@example.com" required>
                     </div>
-                    <div class="mb-4 text-start">
-                        <label class="form-label small fw-bold text-muted">Quantity</label>
-                        <input type="number" name="quantity" id="modalTicketQty" class="form-control" value="1" min="1" required>
+                    <div class="mb-3 text-start">
+                        <label class="form-label small fw-bold text-muted" for="modalTicketQty">Quantity</label>
+                        <input type="number" name="quantity" id="modalTicketQty" class="form-control" value="1" min="1" max="50" required aria-describedby="qtyHelp">
+                        <div id="qtyHelp" class="form-text">Each ticket gets its own code and QR, so you can send each one to a different person.</div>
+                    </div>
+                    <fieldset class="mb-4 text-start" id="attendeeFields">
+                        <legend class="form-label small fw-bold text-muted mb-1">Name on each ticket <span class="fw-normal">(optional)</span></legend>
+                        <p class="form-text mt-0 mb-2">Leave a name blank to print your own name on that ticket.</p>
+                        <div id="attendeeList" class="d-grid gap-2"></div>
+                    </fieldset>
+                    <div class="d-flex justify-content-between align-items-center mb-3 small">
+                        <span class="text-muted">Total</span><strong id="modalTicketTotal"></strong>
                     </div>
                     <button type="submit" class="btn btn-wine w-100 py-2 fw-bold">Proceed to Payment</button>
                 </form>
@@ -124,15 +133,52 @@
 </div>
 
 <script nonce="{{ csp_nonce }}">
-    document.querySelectorAll('[data-ticket-id]').forEach(function (button) {
-        button.addEventListener('click', function () {
-            document.getElementById('modalTicketName').textContent = button.dataset.ticketName;
-            document.getElementById('modalTicketPrice').textContent = button.dataset.ticketCurrency + ' ' + button.dataset.ticketPrice;
-            var qty = document.getElementById('modalTicketQty');
-            qty.max = button.dataset.ticketMax;
-            qty.value = 1;
-            document.getElementById('ticketForm').action = '/buy-ticket/' + encodeURIComponent(button.dataset.ticketId) + '/';
+    (function () {
+        var qty = document.getElementById('modalTicketQty');
+        var list = document.getElementById('attendeeList');
+        var total = document.getElementById('modalTicketTotal');
+        var price = 0, currency = '';
+        var MAX_FIELDS = 50;
+
+        function syncAttendees() {
+            var n = Math.max(1, Math.min(parseInt(qty.value, 10) || 1, parseInt(qty.max, 10) || MAX_FIELDS, MAX_FIELDS));
+            while (list.children.length < n) {
+                var i = list.children.length + 1;
+                var row = document.createElement('div');
+                var label = document.createElement('label');
+                label.className = 'visually-hidden';
+                label.htmlFor = 'attendee-' + i;
+                label.textContent = 'Name on ticket ' + i;
+                var input = document.createElement('input');
+                input.type = 'text';
+                input.name = 'attendee_name';
+                input.id = 'attendee-' + i;
+                input.maxLength = 150;
+                input.autocomplete = 'off';
+                input.className = 'form-control form-control-sm';
+                input.placeholder = 'Ticket ' + i + ': attendee name';
+                row.appendChild(label);
+                row.appendChild(input);
+                list.appendChild(row);
+            }
+            while (list.children.length > n) { list.removeChild(list.lastChild); }
+            total.textContent = currency + ' ' + (price * n).toFixed(2);
+        }
+
+        document.querySelectorAll('[data-ticket-id]').forEach(function (button) {
+            button.addEventListener('click', function () {
+                document.getElementById('modalTicketName').textContent = button.dataset.ticketName;
+                document.getElementById('modalTicketPrice').textContent = button.dataset.ticketCurrency + ' ' + button.dataset.ticketPrice;
+                price = parseFloat(button.dataset.ticketPrice) || 0;
+                currency = button.dataset.ticketCurrency;
+                qty.max = Math.min(parseInt(button.dataset.ticketMax, 10) || MAX_FIELDS, MAX_FIELDS);
+                qty.value = 1;
+                list.replaceChildren();
+                syncAttendees();
+                document.getElementById('ticketForm').action = '/buy-ticket/' + encodeURIComponent(button.dataset.ticketId) + '/';
+            });
         });
-    });
+        qty.addEventListener('input', syncAttendees);
+    })();
 </script>
 {% endblock %}

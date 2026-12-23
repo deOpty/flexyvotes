@@ -1,0 +1,71 @@
+{% extends 'console/base.html' %}
+{% load i18n %}
+{% block title %}{% translate "Fraud settings" %}{% endblock %}
+{% block console %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
+    <div>
+        <h1 class="h3 fw-bold text-wine mb-1">{% translate "Fraud settings" %}</h1>
+        <p class="text-muted mb-0">{% translate "Every payment and sign-in gets a risk score from 0 to 100: the sum of the weights of the signals it triggers. The thresholds decide what happens next. Changes apply immediately and are written to the audit log." %}</p>
+    </div>
+    <div class="d-flex gap-2">
+        <a class="btn btn-sm btn-outline-secondary" href="{% url 'fraud:alerts' %}"><i class="bi bi-shield-exclamation me-1" aria-hidden="true"></i>{% translate "Alerts" %}</a>
+        <a class="btn btn-sm btn-outline-secondary" href="{% url 'fraud:blocklist' %}"><i class="bi bi-slash-circle me-1" aria-hidden="true"></i>{% translate "Blocklist" %}</a>
+    </div>
+</div>
+<p class="small mb-3">{% if row %}<span class="badge bg-warning text-dark">{% translate "Customized" %}</span> {% translate "Last changed" %} {{ row.updated_at|date:"d M Y H:i" }}{% if row.updated_by %} {% translate "by" %} {{ row.updated_by.username }}{% endif %}{% else %}<span class="badge bg-secondary">{% translate "Defaults" %}</span> {% translate "Using the defaults (thresholds from the FRAUD_* environment settings)." %}{% endif %}</p>
+
+<form method="post" novalidate>
+    {% csrf_token %}
+    <div class="panel">
+        <h2 class="h5 fw-bold">{% translate "Decision thresholds" %}</h2>
+        <p class="small text-muted">{% translate "Scores below Monitor are allowed silently. Each threshold must be higher than the one before it." %}</p>
+        <div class="row g-3">
+            {% for t in thresholds %}
+            <div class="col-md-4">
+                <label class="form-label fw-semibold" for="t-{{ t.name }}">{{ t.label }}</label>
+                <input id="t-{{ t.name }}" type="number" name="{{ t.name }}" min="1" max="100" step="1" value="{{ t.value }}" class="form-control" required aria-describedby="t-{{ t.name }}-help">
+                <div id="t-{{ t.name }}-help" class="form-text">{{ t.help }} {% translate "Default" %}: {{ t.default }}.</div>
+            </div>
+            {% endfor %}
+        </div>
+        <div class="form-check form-switch mt-3">
+            <input class="form-check-input" type="checkbox" role="switch" id="flag-proxies" name="flag_proxies" {% if flag_proxies %}checked{% endif %}>
+            <label class="form-check-label" for="flag-proxies">{% translate "Flag Tor / VPN / proxy traffic (anonymizer ranges and proxy headers)" %}</label>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2 class="h5 fw-bold">{% translate "Signal weights" %}</h2>
+        <p class="small text-muted">{% translate "Points each signal adds to the score (0 to 100). Set 0 to switch a signal off." %}</p>
+        <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+            <thead><tr><th scope="col">{% translate "Signal" %}</th><th scope="col" class="text-end">{% translate "Default" %}</th><th scope="col" style="width: 8rem;">{% translate "Weight" %}</th></tr></thead>
+            <tbody>{% for s in weights %}<tr>
+                <td><label for="w-{{ s.code }}" class="mb-0">{{ s.label }}</label> <code class="small text-muted">{{ s.code }}</code></td>
+                <td class="text-end text-muted">{{ s.default }}</td>
+                <td><input id="w-{{ s.code }}" type="number" name="w_{{ s.code }}" min="0" max="100" step="1" value="{{ s.value }}" class="form-control form-control-sm" required></td>
+            </tr>{% endfor %}</tbody>
+        </table></div>
+    </div>
+
+    <div class="panel">
+        <h2 class="h5 fw-bold">{% translate "Velocity and volume limits" %}</h2>
+        <p class="small text-muted">{% translate "When a count reaches these limits the matching signal is added to the score." %}</p>
+        <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+            <thead><tr><th scope="col">{% translate "Limit" %}</th><th scope="col" class="text-end">{% translate "Default" %}</th><th scope="col" style="width: 8rem;">{% translate "Value" %}</th></tr></thead>
+            <tbody>{% for l in limits %}<tr>
+                <td><label for="l-{{ l.code }}" class="mb-0">{{ l.label }}</label></td>
+                <td class="text-end text-muted">{{ l.default }}</td>
+                <td><input id="l-{{ l.code }}" type="number" name="l_{{ l.code }}" min="{{ l.min }}" step="1" value="{{ l.value }}" class="form-control form-control-sm" required></td>
+            </tr>{% endfor %}</tbody>
+        </table></div>
+    </div>
+
+    <button type="submit" class="btn btn-wine"><i class="bi bi-save me-1" aria-hidden="true"></i>{% translate "Save fraud settings" %}</button>
+</form>
+{% if row %}
+<form method="post" class="mt-3" data-confirm="{% translate 'Reset every fraud setting to its default?' %}">
+    {% csrf_token %}<input type="hidden" name="action" value="reset">
+    <button type="submit" class="btn btn-outline-danger btn-sm"><i class="bi bi-arrow-counterclockwise me-1" aria-hidden="true"></i>{% translate "Reset to defaults" %}</button>
+</form>
+{% endif %}
+{% endblock %}

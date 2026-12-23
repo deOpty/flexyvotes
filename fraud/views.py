@@ -36,7 +36,10 @@ def alerts(request):
     if kind in FraudEvent.Kind.values:
         queryset = queryset.filter(kind=kind)
     summary = dict(_scoped(request.user).filter(status=FraudEvent.Status.OPEN).values_list('decision').annotate(n=Count('pk')))
+    from . import config
+
     return render(request, 'fraud/alerts.html', {
+        'fraud_cfg': config.current(),
         'page': Paginator(queryset, 50).get_page(request.GET.get('page')), 'summary': summary, 'status': status,
         'decision': decision, 'kind': kind, 'statuses': FraudEvent.Status.choices,
         'decisions': FraudEvent.Decision.choices, 'kinds': FraudEvent.Kind.choices})
@@ -104,9 +107,82 @@ def blocklist(request):
         'organizations': Organization.objects.order_by('name') if platform else organizations})
 
 
+@login_required
+def fraud_settings(request):
+    """Platform admins set the risk thresholds, signal weights and limits."""
+    from core import audit
+
+    from . import config
+    from .models import FraudSettings
+
+    if not is_platform_admin(request.user):
+        raise PermissionDenied
+    row = FraudSettings.objects.filter(pk=FraudSettings.SINGLETON_ID).first()
+    if request.method == 'POST':
+        before = config.current()
+        before_data = {'monitor': before.monitor_threshold, 'challenge': before.challenge_threshold,
+                       'hold': before.hold_threshold, 'flag_proxies': before.flag_proxies,
+                       'weights': {c: before.weight(c) for c in config.SIGNAL_WEIGHTS},
+                       'limits': {c: before.limit(c) for c in config.LIMITS}}
+        if request.POST.get('action') == 'reset':
+            if row is not None:
+                row.delete()
+            after = config.current()
+            summary, event_type = 'Fraud settings reset to defaults', 'FRAUD_SETTINGS_RESET'
+        else:
+            try:
+                values = config.parse_form(request.POST)
+            except config.FraudSettingsError as exc:
+                messages.error(request, str(exc))
+                return render(request, 'fraud/settings.html', _settings_context(config.current(), row, request.POST))
+            row = row or FraudSettings(pk=FraudSettings.SINGLETON_ID)
+            for name, value in values.items():
+                setattr(row, name, value)
+            row.updated_by = request.user
+            row.save()
+            after = config.current()
+            summary, event_type = 'Fraud settings updated', 'FRAUD_SETTINGS_UPDATED'
+        after_data = {'monitor': after.monitor_threshold, 'challenge': after.challenge_threshold,
+                      'hold': after.hold_threshold, 'flag_proxies': after.flag_proxies,
+                      'weights': {c: after.weight(c) for c in config.SIGNAL_WEIGHTS},
+                      'limits': {c: after.limit(c) for c in config.LIMITS}}
+        audit.record(event_type, request=request, summary=summary, changes=audit.diff(before_data, after_data))
+        messages.success(request, 'Fraud settings reset to the defaults.' if event_type == 'FRAUD_SETTINGS_RESET'
+                         else 'Fraud settings saved. New payments and sign-ins are scored with them right away.')
+        return redirect('fraud:settings')
+    return render(request, 'fraud/settings.html', _settings_context(config.current(), row))
+
+
+def _settings_context(cfg, row, posted=None):
+    from . import config
+
+    def value(name, current):
+        return posted.get(name, current) if posted is not None else current
+
+    defaults = config.default_thresholds()
+    return {
+        'cfg': cfg, 'row': row, 'defaults': defaults,
+        'thresholds': [
+            {'name': 'monitor_threshold', 'label': 'Monitor', 'value': value('monitor_threshold', cfg.monitor_threshold),
+             'default': defaults['monitor_threshold'], 'help': 'From this score the attempt is recorded for analysts.'},
+            {'name': 'challenge_threshold', 'label': 'Challenge', 'value': value('challenge_threshold', cfg.challenge_threshold),
+             'default': defaults['challenge_threshold'], 'help': 'From this score the payer must pass extra verification (CAPTCHA).'},
+            {'name': 'hold_threshold', 'label': 'Hold', 'value': value('hold_threshold', cfg.hold_threshold),
+             'default': defaults['hold_threshold'], 'help': 'From this score money is accepted but votes wait for an analyst.'},
+        ],
+        'flag_proxies': (posted.get('flag_proxies') == 'on') if posted is not None else cfg.flag_proxies,
+        'weights': [{'code': code, 'label': label, 'default': default, 'value': value(f'w_{code}', cfg.weight(code))}
+                    for code, (default, label) in config.SIGNAL_WEIGHTS.items()],
+        'limits': [{'code': code, 'label': label, 'default': default, 'min': minimum,
+                    'value': value(f'l_{code}', cfg.limit(code))}
+                   for code, (default, label, minimum) in config.LIMITS.items()],
+    }
+
+
 app_name = 'fraud'
 urlpatterns = [
     path('console/fraud/', alerts, name='alerts'),
+    path('console/fraud/settings/', fraud_settings, name='settings'),
     path('console/fraud/blocklist/', blocklist, name='blocklist'),
     path('console/fraud/<int:alert_id>/', alert_detail, name='alert'),
 ]

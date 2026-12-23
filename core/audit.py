@@ -54,15 +54,20 @@ def diff(before, after):
 
 
 def snapshot(instance, fields):
+    from django.db.models.fields.files import FieldFile
+
     data = {}
     for name in fields:
         value = getattr(instance, name, None)
-        if hasattr(value, 'pk'):
+        if isinstance(value, FieldFile):
+            # Checked first and by type: ``hasattr(empty_file, 'url')`` raises ValueError
+            # ("no file associated"), which crashed every edit of a record without a photo
+            # (e.g. bulk-added candidates) or an event without images.
+            value = value.name or None
+        elif hasattr(value, 'pk'):
             value = value.pk
         elif hasattr(value, 'isoformat'):
             value = value.isoformat()
-        elif hasattr(value, 'name') and hasattr(value, 'url'):
-            value = value.name or None
         elif value is not None and not isinstance(value, (str, int, float, bool, list, dict)):
             value = str(value)
         data[name] = value

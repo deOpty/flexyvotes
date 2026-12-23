@@ -39,6 +39,45 @@ def _paid_event(event_id, candidate_id):
     return event, candidate
 
 
+CONTACT_METHODS = ('email', 'phone')
+
+
+def payer_contact(post):
+    """(email, phone, error) from the pay form's Email / Phone tabs.
+
+    The payer picks ONE tab; only that field is used and required, so a phone
+    number on its own is enough. Forms without the tab (older clients) keep the
+    previous rule: an email or a phone number."""
+    from django.core.exceptions import ValidationError
+    from django.core.validators import validate_email
+
+    from core.utils import normalize_phone
+
+    method = (post.get('contact_method') or '').strip().lower()
+    email = (post.get('email') or '').strip()[:254]
+    phone = (post.get('phone') or '').strip()[:32]
+    if method not in CONTACT_METHODS:
+        method = 'email' if email and not phone else 'phone' if phone and not email else ''
+        if not method:
+            if not email and not phone:
+                return '', '', 'Enter an email address or phone number for your receipt.'
+            method = 'both'
+    if method in ('email', 'both') and email:
+        try:
+            validate_email(email)
+        except ValidationError:
+            return '', '', 'Enter a valid email address.'
+    if method in ('phone', 'both') and phone:
+        digits = ''.join(c for c in normalize_phone(phone) if c.isdigit())
+        if not 9 <= len(digits) <= 15 or any(c.isalpha() for c in phone):
+            return '', '', 'Enter a valid phone number, e.g. 024 123 4567.'
+    if method == 'email':
+        return (email, '', None) if email else ('', '', 'Enter your email address, or choose the Phone tab.')
+    if method == 'phone':
+        return ('', phone, None) if phone else ('', '', 'Enter your phone number, or choose the Email tab.')
+    return email, phone, None
+
+
 @ratelimit('pay', 20, 60, key='ip')
 def pay(request, event_id, candidate_id):
     event, candidate = _paid_event(event_id, candidate_id)
@@ -58,11 +97,15 @@ def pay(request, event_id, candidate_id):
     name, _ = captcha.provider_config()
     request._fv_captcha_passed = bool(name)
     package = event.vote_packages.filter(pk=request.POST.get('package') or 0).first()
+    email, phone, contact_error = payer_contact(request.POST)
+    if contact_error:
+        messages.error(request, contact_error)
+        return render(request, 'payments/pay.html', context, status=400)
     try:
         payment = service.initiate_vote_payment(
             request, event, candidate, votes=request.POST.get('votes'), package=package,
-            discount_code=(request.POST.get('discount_code') or '').strip(), email=(request.POST.get('email') or '').strip(),
-            phone=(request.POST.get('phone') or '').strip(), name=(request.POST.get('name') or '').strip(),
+            discount_code=(request.POST.get('discount_code') or '').strip(), email=email,
+            phone=phone, name=(request.POST.get('name') or '').strip(),
             idempotency_key=f"web:{context['idempotency_key']}")
     except service.PaymentError as exc:
         messages.error(request, exc.message)

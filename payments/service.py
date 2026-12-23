@@ -290,7 +290,9 @@ def initiate_vote_payment(request, event, candidate, *, votes=None, package=None
         if existing is not None:
             return existing
         raise
-    gateway_email = email or f'{payment.reference.lower()}@payments.flexyvotes.invalid'
+    # Paystack refuses a transaction without a valid email; phone-only payers get a
+    # placeholder on our own domain (never stored as the payer's email).
+    gateway_email = email or paystack.placeholder_email(payment.payer_phone or phone, payment.reference)
     metadata = {'purpose': 'vote', 'payment_id': str(payment.pk), 'event_id': event.pk,
                 'candidate_id': candidate.pk, 'votes': payment.total_votes}
     try:
@@ -487,7 +489,7 @@ def verify_and_apply(reference, source='VERIFY', actor=None):
 
 
 def apply_ticket_result(reference, data):
-    """Tickets keep their legacy model but follow the same verification rules."""
+    """Same verification rules as votes; a paid purchase issues one ticket per seat."""
     with transaction.atomic():
         purchase = TicketPurchase.objects.select_for_update().select_related('ticket').filter(paystack_reference=reference).first()
         if purchase is None or purchase.status != 'Pending':
@@ -504,6 +506,12 @@ def apply_ticket_result(reference, data):
         else:
             return purchase
         purchase.save(update_fields=['status'])
+        if purchase.status == 'Success':
+            from voting import tickets
+
+            # One ticket (own code + QR) per seat, emailed to the buyer.
+            tickets.issue_tickets(purchase)
+            tickets.queue_delivery(purchase)
     return purchase
 
 

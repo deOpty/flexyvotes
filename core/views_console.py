@@ -22,6 +22,14 @@ from .rbac import (APPROVAL_QUEUE_PERMISSIONS, NON_REQUESTABLE_ROLES, ORGANIZER_
                    permission_required, permissions_anywhere)
 
 
+TICKET_SALES_PERMS = frozenset({'ticket.sales', 'ticket.manage'})
+
+
+def ticket_sales_events(user):
+    """Events whose ticket sales the user may see."""
+    return (events_for_user(user, 'ticket.sales') | events_for_user(user, 'ticket.manage')).distinct()
+
+
 def _require_console(request):
     if not is_console_user(request.user):
         messages.error(request, 'Your organizer account is pending admin approval.')
@@ -63,6 +71,13 @@ def dashboard(request):
             candidate__event__in=revenue_events, status='Success', payment__isnull=True,
             created_at__gte=now - timedelta(days=30)).aggregate(t=Sum('amount'))['t'] or 0
         stats['revenue_30d'] = revenue_30 + legacy_revenue
+    if perms & TICKET_SALES_PERMS:
+        from voting import tickets as ticket_service
+
+        ticket_totals = ticket_service.sales_summary(ticket_sales_events(request.user),
+                                                     start=now - timedelta(days=30))['totals']
+        stats['tickets_sold_30d'] = ticket_totals['sold']
+        stats['ticket_revenue_30d'] = ticket_totals['gross']
     if 'voter.view' in perms:
         stats['voters'] = Voter.objects.filter(election__in=events_for_user(request.user, 'voter.view')).count()
     if 'fraud.view' in perms:
@@ -83,6 +98,30 @@ def dashboard(request):
         'logs': logs, 'notifications': notifications, 'organization': tenancy.current_organization(request),
         'organizations': organizations_for_user(request.user)[:50], 'currency': settings.DEFAULT_CURRENCY,
         'is_organizer_only': not platform_admin and not (perms - ORGANIZER_PERMISSIONS),
+    })
+
+
+@login_required
+def ticket_sales(request):
+    """Ticket sales and ticket revenue across every event the user may see."""
+    from voting import tickets as ticket_service
+
+    if not _require_console(request):
+        return redirect('home')
+    if not permissions_anywhere(request.user) & TICKET_SALES_PERMS:
+        raise PermissionDenied
+    events = ticket_sales_events(request.user)
+    ticketed = events.filter(tickets__isnull=False).distinct().order_by('-start_date')
+    selected = None
+    event_id = (request.GET.get('event') or '').strip()
+    if event_id.isdigit():
+        selected = ticketed.filter(pk=int(event_id)).first()
+    start, end, values = ticket_service.date_range(request.GET)
+    summary = ticket_service.sales_summary(events.filter(pk=selected.pk) if selected else events, start, end)
+    currency = summary['totals']['currency']
+    return render(request, 'console/ticket_sales.html', {
+        'summary': summary, 'events': ticketed[:300], 'selected': selected, 'filters': values,
+        'display_currency': currency if currency not in ('', 'mixed') else settings.DEFAULT_CURRENCY,
     })
 
 
@@ -285,6 +324,8 @@ def organizations(request):
 def organizers(request):
     from voting.models import Profile
 
+    if request.method == 'POST' and request.POST.get('action') in ('assign', 'unassign'):
+        return _organizer_assignment(request)
     if request.method == 'POST':
         profile = get_object_or_404(Profile, pk=request.POST.get('profile'))
         approve = request.POST.get('decision') == 'approve'
@@ -299,9 +340,39 @@ def organizers(request):
                      summary=f'Organizer {profile.user.username} {"approved" if approve else "unapproved"}')
         messages.success(request, 'Organizer updated.')
         return redirect('console:organizers')
+    from voting.models import Event
+
+    approved = list(Profile.objects.filter(is_approved_organizer=True).select_related('user').order_by('user__username')[:200])
+    by_user = {}
+    for assignment in RoleAssignment.objects.filter(event__isnull=False, user__in=[p.user for p in approved]) \
+            .select_related('event', 'role').order_by('event__title'):
+        by_user.setdefault(assignment.user_id, []).append(assignment)
+    for profile in approved:
+        profile.assignments = by_user.get(profile.user_id, [])
     return render(request, 'console/organizers.html', {
         'pending': Profile.objects.filter(is_approved_organizer=False).select_related('user').order_by('-user__date_joined'),
-        'approved': Profile.objects.filter(is_approved_organizer=True).select_related('user').order_by('user__username')[:200]})
+        'approved': approved,
+        'assignable_events': Event.objects.exclude(status=Event.Status.ARCHIVED).order_by('-created_at')[:300],
+        'assignable_roles': tenancy.assignable_event_roles()})
+
+
+def _organizer_assignment(request):
+    """Organizer approvals page: assign an approved organizer to an election, or remove them."""
+    from voting.models import Event
+
+    try:
+        if request.POST.get('action') == 'unassign':
+            assignment = get_object_or_404(RoleAssignment, pk=request.POST.get('assignment'), event__isnull=False)
+            tenancy.unassign_from_event(assignment, request.user, request)
+            messages.success(request, f'{assignment.user.username} removed from "{assignment.event.title}".')
+        else:
+            event = get_object_or_404(Event, pk=request.POST.get('event') or 0)
+            user = tenancy.approved_organizers().filter(pk=request.POST.get('user') or 0).first()
+            assignment = tenancy.assign_to_event(event, user, request.POST.get('role'), request.user, request)
+            messages.success(request, f'{assignment.user.username} assigned to "{event.title}" as {assignment.role.name}.')
+    except tenancy.AssignmentError as exc:
+        messages.error(request, str(exc))
+    return redirect('console:organizers')
 
 
 def _requestable_roles():

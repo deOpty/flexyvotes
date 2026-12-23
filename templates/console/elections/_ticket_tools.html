@@ -1,7 +1,8 @@
 {% load i18n %}
-{# Sub-menu shared by the ticket pages (Tickets tab). ticket_tool marks the current page. #}
+{# Sub-menu shared by the ticket pages (Tickets tab). ticket_tool marks the current page; links follow the page's permission flags. #}
 <nav class="d-flex flex-wrap gap-2 mb-3" aria-label="{% translate 'Ticket tools' %}">
-    <a class="btn btn-sm {% if ticket_tool == 'guests' %}btn-wine" aria-current="page{% else %}btn-outline-secondary{% endif %}" href="{% url 'event_guestlist' event.pk %}"><i class="bi bi-people me-1" aria-hidden="true"></i>{% translate "Guest list & ticket types" %}</a>
-    <a class="btn btn-sm {% if ticket_tool == 'scanner' %}btn-wine" aria-current="page{% else %}btn-outline-secondary{% endif %}" href="{% url 'event_scanner' event.pk %}"><i class="bi bi-qr-code-scan me-1" aria-hidden="true"></i>{% translate "Ticket scanner" %}</a>
-    <a class="btn btn-sm {% if ticket_tool == 'add' %}btn-wine" aria-current="page{% else %}btn-outline-secondary{% endif %}" href="{% url 'create_ticket' event.pk %}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{% translate "Add ticket type" %}</a>
+    <a class="btn btn-sm {% if ticket_tool == 'guests' %}btn-wine" aria-current="page{% else %}btn-outline-secondary{% endif %}" href="{% url 'event_guestlist' event.pk %}"><i class="bi bi-people me-1" aria-hidden="true"></i>{% if can_manage %}{% translate "Guest list & ticket types" %}{% else %}{% translate "Guest list" %}{% endif %}</a>
+    {% if can_checkin %}<a class="btn btn-sm {% if ticket_tool == 'scanner' %}btn-wine" aria-current="page{% else %}btn-outline-secondary{% endif %}" href="{% url 'event_scanner' event.pk %}"><i class="bi bi-qr-code-scan me-1" aria-hidden="true"></i>{% translate "Scan & check in" %}</a>{% endif %}
+    {% if can_sales %}<a class="btn btn-sm {% if ticket_tool == 'sales' %}btn-wine" aria-current="page{% else %}btn-outline-secondary{% endif %}" href="{% url 'event_ticket_sales' event.pk %}"><i class="bi bi-graph-up me-1" aria-hidden="true"></i>{% translate "Sales & revenue" %}</a>{% endif %}
+    {% if can_manage %}<a class="btn btn-sm {% if ticket_tool == 'add' %}btn-wine" aria-current="page{% else %}btn-outline-secondary{% endif %}" href="{% url 'create_ticket' event.pk %}"><i class="bi bi-plus-lg me-1" aria-hidden="true"></i>{% translate "Add ticket type" %}</a>{% endif %}
 </nav>

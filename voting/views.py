@@ -35,8 +35,9 @@ from core.utils import client_ip, is_ajax, public_base_url, safe_next
 from elections import lifecycle
 from elections.ballot import positions_for
 
-from .models import (Candidate, Category, Event, Product, ProductCategory, ProductImage, Profile, Ticket,
-                     TicketPurchase, VoteTransaction)
+from . import tickets as ticket_service
+from .models import (Candidate, Category, Event, IssuedTicket, NomineeCodeLocked, Product, ProductCategory, ProductImage,
+                     Profile, Ticket, TicketPurchase, VoteTransaction)
 
 
 # ---------------------------------------------------------------------------
@@ -296,30 +297,40 @@ def cast_vote_with_code(request, candidate_id):
         messages.error(request, f'{candidate.name} is no longer accepting votes.')
         return redirect('event_detail', event_id=event.id)
     with transaction.atomic():
-        purchase = TicketPurchase.objects.select_for_update().filter(paystack_reference=code_input, event=event).first()
+        # A ticket code votes once; an order reference votes once for each of
+        # its tickets that has not voted yet.
+        issued = IssuedTicket.objects.select_for_update().select_related('purchase').filter(
+            code=code_input, event=event).first()
+        purchase = issued.purchase if issued else TicketPurchase.objects.select_for_update().filter(
+            paystack_reference=code_input, event=event).first()
         if not purchase:
             messages.error(request, 'Invalid ticket reference. Please check your ticket.')
             return redirect('event_detail', event_id=event.id)
         if purchase.status != 'Success':
             messages.error(request, 'This ticket payment is still pending or failed.')
             return redirect('event_detail', event_id=event.id)
-        if purchase.has_voted:
-            messages.error(request, 'This ticket has already been used to vote.')
-            return redirect('event_detail', event_id=event.id)
         if purchase.purchase_method != TicketPurchase.PurchaseMethod.WEB:
             messages.error(request, 'Only online tickets are eligible for the free vote.')
+            return redirect('event_detail', event_id=event.id)
+        if issued is None:
+            ticket_service.tickets_for(purchase)
+            seats = list(IssuedTicket.objects.select_for_update().filter(purchase=purchase, has_voted=False))
+        else:
+            seats = [] if issued.has_voted else [issued]
+        if not seats:
+            messages.error(request, 'This ticket has already been used to vote.')
             return redirect('event_detail', event_id=event.id)
         VoteTransaction.objects.create(
             candidate=candidate, voter_email=f'ticket-vote@{event.id}.flexyvotes.internal', amount=0,
             paystack_reference=f'TB-{crypto.random_token(16)}', status=VoteTransaction.Status.SUCCESS,
-            vote_type=VoteTransaction.VoteType.TIE_BREAKER, number_of_votes=purchase.quantity,
+            vote_type=VoteTransaction.VoteType.TIE_BREAKER, number_of_votes=len(seats),
         )
-        purchase.has_voted = True
-        purchase.save(update_fields=['has_voted'])
+        IssuedTicket.objects.filter(pk__in=[t.pk for t in seats]).update(has_voted=True)
+        ticket_service.sync_purchase_flags(purchase.pk)
     from django.core.cache import cache
 
     cache.delete(f'fv:live:{event.pk}')
-    messages.success(request, f'Success! Your {purchase.quantity} free vote(s) for {candidate.name} have been cast.')
+    messages.success(request, f'Success! Your {len(seats)} free vote(s) for {candidate.name} have been cast.')
     return redirect('event_detail', event_id=event.id)
 
 
@@ -657,6 +668,12 @@ def _candidate_from_post(request, event, candidate=None):
     if not name:
         return None, 'Candidate name is required.'
     nominee_code = (request.POST.get('nominee_code') or '').strip().upper()[:10] or None
+    if candidate is not None and candidate.nominee_code and event.nominee_codes_locked:
+        # Voters already vote with this code: keep it whatever the form sends
+        # (the field is read-only then), and refuse an explicit change.
+        if nominee_code and nominee_code != candidate.nominee_code:
+            return None, NomineeCodeLocked.message
+        nominee_code = candidate.nominee_code
     if nominee_code and Candidate.objects.filter(nominee_code=nominee_code).exclude(pk=getattr(candidate, 'pk', None)).exists():
         return None, 'That nominee code is already in use.'
     image = request.FILES.get('image')
@@ -719,7 +736,8 @@ def edit_candidate(request, candidate_id):
         messages.success(request, 'Candidate saved.')
         return redirect('elections:console_ballot', event_id=event.pk)
     return render(request, 'voting/edit_candidate.html', {'candidate': candidate, 'event': event,
-                                                          'statuses': Candidate.Status.choices})
+                                                          'statuses': Candidate.Status.choices,
+                                                          'nominee_code_locked': event.nominee_codes_locked})
 
 
 @event_permission_required('candidate.create')
@@ -1119,10 +1137,10 @@ def _ussd_ticket(request, inputs, phone_number):
         clean_phone = phone_number.replace('+', '').replace(' ', '')
         TicketPurchase.objects.create(ticket=locked, event=selected_event, buyer_name=buyer_name,
                                       buyer_email=f'{clean_phone}@ussd.vote', quantity=quantity,
-                                      paystack_reference=reference, status='Pending',
+                                      paystack_reference=reference, status='Pending', amount=total,
                                       purchase_method=TicketPurchase.PurchaseMethod.USSD)
     try:
-        paystack.charge_mobile_money(email=f'{reference.lower()}@payments.flexyvotes.invalid',
+        paystack.charge_mobile_money(email=paystack.placeholder_email(phone_number, reference),
                                      amount_minor=int(total * 100), currency=selected_event.currency, phone=local,
                                      provider=provider, reference=reference, metadata={'type': 'ticket_purchase'})
     except paystack.PaystackError:
@@ -1145,13 +1163,28 @@ def create_ticket(request, event):
         error = price_error or old_price_error or quantity_error or (None if name else 'Ticket name is required.')
         if error:
             messages.error(request, error)
-            return render(request, 'voting/create_ticket.html', {'event': event})
+            return render(request, 'voting/create_ticket.html', {'event': event, **_ticket_perms(request.user, event)})
         ticket = Ticket.objects.create(event=event, name=name, price=price, old_price=old_price,
                                        quantity_available=quantity, image=request.FILES.get('image'))
         audit.record('TICKET_TYPE_CREATED', request=request, event=event, target=ticket, summary=f'Ticket "{name}" created')
         messages.success(request, f'Ticket type "{name}" added successfully.')
         return redirect('event_guestlist', event_id=event.pk)
-    return render(request, 'voting/create_ticket.html', {'event': event})
+    return render(request, 'voting/create_ticket.html', {'event': event, **_ticket_perms(request.user, event)})
+
+
+# Who may open which ticket screen (any one permission is enough).
+TICKET_DESK_PERMS = ('ticket.checkin', 'ticket.manage', 'ticket.sales')
+CHECKIN_PERMS = ('ticket.checkin', 'ticket.manage')
+SALES_PERMS = ('ticket.sales', 'ticket.manage')
+
+
+def _qr_data_uri(data, box_size=8):
+    qr = qrcode.QRCode(version=None, box_size=box_size, border=2)
+    qr.add_data(data)
+    qr.make(fit=True)
+    buffer = io.BytesIO()
+    qr.make_image(fill_color='black', back_color='white').save(buffer, format='PNG')
+    return 'data:image/png;base64,' + base64.b64encode(buffer.getvalue()).decode('ascii')
 
 
 @ratelimit('buy-ticket', 10, 60, key='ip')
@@ -1174,17 +1207,21 @@ def buy_ticket(request, ticket_id):
     if not paystack.configured():
         messages.error(request, 'Ticket payments are unavailable right now.')
         return redirect('event_tickets', event_id=ticket.event.id)
+    # One optional name per ticket (blank = the buyer's name is printed).
+    attendee_names = ticket_service.clean_attendee_names(request.POST.getlist('attendee_name'), quantity)
     reference = f'TK-{crypto.access_code(10)}'
     with transaction.atomic():
         locked = Ticket.objects.select_for_update().get(pk=ticket.pk)
         if locked.reserved_count() + quantity > locked.quantity_available:
             messages.error(request, 'Not enough tickets available for this request.')
             return redirect('event_tickets', event_id=ticket.event.id)
+        amount = locked.price * quantity
         TicketPurchase.objects.create(ticket=locked, event=ticket.event, buyer_name=buyer_name, buyer_email=buyer_email,
-                                      quantity=quantity, paystack_reference=reference, status='Pending')
+                                      quantity=quantity, paystack_reference=reference, status='Pending', amount=amount,
+                                      attendee_names=attendee_names)
     base = public_base_url(request)
     try:
-        data = paystack.initialize(email=buyer_email, amount_minor=int(ticket.price * quantity * 100),
+        data = paystack.initialize(email=buyer_email, amount_minor=int(amount * 100),
                                    currency=ticket.event.currency, reference=reference,
                                    callback_url=f"{base}{reverse('ticket_success')}",
                                    metadata={'type': 'ticket_purchase', 'ticket_id': ticket.pk, 'quantity': quantity},
@@ -1196,28 +1233,32 @@ def buy_ticket(request, ticket_id):
     return redirect(data['authorization_url'])
 
 
+def _ticket_lookup(request, raw):
+    """Public, read-only ticket check (rate limited). Never checks anyone in."""
+    from core.ratelimit import hit
+
+    allowed, _ = hit('ticket-lookup', client_ip(request) or 'unknown', 30, 60)
+    if not allowed:
+        return ticket_service.Lookup(error='Too many lookups. Please wait a minute.')
+    return ticket_service.lookup(raw)
+
+
 def tickets_view(request):
     events_with_tickets = Event.objects.filter(is_active=True, status__in=Event.PUBLIC_STATUSES,
                                                tickets__isnull=False).distinct().order_by('-start_date')
-    ticket_found = error_message = active_action = None
+    result = ticket_found = error_message = active_action = None
     if request.method == 'POST':
-        from core.ratelimit import hit
-
-        allowed, _ = hit('ticket-lookup', client_ip(request) or 'unknown', 20, 60)
         action = request.POST.get('action')
         active_action = action
-        if not allowed:
-            error_message = 'Too many lookups. Please wait a minute.'
-        elif action == 'verify':
-            purchase = TicketPurchase.objects.filter(paystack_reference=(request.POST.get('reference') or '').strip().upper()).first()
-            if purchase and purchase.status == 'Success':
-                ticket_found = purchase
-            else:
-                error_message = 'No paid ticket found for that reference.'
+        if action == 'verify':
+            result = _ticket_lookup(request, request.POST.get('reference') or request.POST.get('code'))
+            ticket_found = result.purchase if result.found else None
+            error_message = result.error or None
         elif action == 'retrieve':
             return retrieve_ticket_view(request)
     return render(request, 'voting/tickets.html', {'events': events_with_tickets, 'ticket_found': ticket_found,
-                                                   'error_message': error_message, 'active_action': active_action})
+                                                   'result': result, 'error_message': error_message,
+                                                   'active_action': active_action})
 
 
 def event_tickets_view(request, event_id):
@@ -1225,22 +1266,39 @@ def event_tickets_view(request, event_id):
     return render(request, 'voting/event_tickets.html', {'event': event, 'tickets': event.tickets.filter(is_active=True)})
 
 
-@event_permission_required('ticket.manage')
+def _ticket_perms(user, event):
+    return {'can_checkin': any(has_perm(user, p, event) for p in CHECKIN_PERMS),
+            'can_manage': has_perm(user, 'ticket.manage', event),
+            'can_sales': any(has_perm(user, p, event) for p in SALES_PERMS)}
+
+
+@event_permission_required(TICKET_DESK_PERMS)
 def event_guestlist(request, event):
-    purchases = TicketPurchase.objects.filter(event=event, status='Success').select_related('ticket').order_by('-purchased_at')
-    return render(request, 'voting/guestlist.html', {'event': event, 'purchases': purchases})
+    from django.core.paginator import Paginator
+
+    query = (request.GET.get('q') or '').strip()[:80]
+    rows = ticket_service.guest_rows(event, query)
+    page = Paginator(rows, 100).get_page(request.GET.get('page'))
+    issued = IssuedTicket.objects.filter(event=event, purchase__status='Success')
+    return render(request, 'voting/guestlist.html', {
+        'event': event, 'page': page, 'query': query, 'issued_total': issued.count(),
+        'checked_in_total': issued.filter(is_checked_in=True).count(), **_ticket_perms(request.user, event)})
 
 
-@event_permission_required('ticket.manage')
+@event_permission_required(SALES_PERMS)
 def download_guestlist(request, event):
-    purchases = TicketPurchase.objects.filter(event=event, status='Success').select_related('ticket').order_by('-purchased_at')
+    rows = ticket_service.guest_rows(event)
     response = HttpResponse(content_type='text/csv')
     response['Content-Disposition'] = f'attachment; filename="guestlist_{event.pk}.csv"'
     writer = csv.writer(response)
-    writer.writerow(['Buyer Name', 'Buyer Email', 'Ticket Type', 'Quantity', 'Reference', 'Purchased At'])
-    for p in purchases:
-        writer.writerow([sanitize_csv_value(p.buyer_name), sanitize_csv_value(p.buyer_email), sanitize_csv_value(p.ticket.name),
-                         p.quantity, sanitize_csv_value(p.paystack_reference), p.purchased_at])
+    writer.writerow(['Ticket Code', 'Ticket', 'Attendee', 'Buyer Name', 'Buyer Email', 'Ticket Type', 'Order Reference',
+                     'Channel', 'Purchased At', 'Checked In', 'Checked In At'])
+    for t in rows.iterator():
+        p = t.purchase
+        writer.writerow([sanitize_csv_value(t.code), f'{t.seat} of {p.quantity}', sanitize_csv_value(t.attendee_name),
+                         sanitize_csv_value(p.buyer_name), sanitize_csv_value('' if p.is_ussd else p.buyer_email),
+                         sanitize_csv_value(t.ticket.name), sanitize_csv_value(p.paystack_reference), p.purchase_method,
+                         p.purchased_at, 'Yes' if t.is_checked_in else 'No', t.checked_in_at or ''])
     audit.record('GUESTLIST_EXPORTED', request=request, event=event, summary='Guest list exported')
     return response
 
@@ -1249,7 +1307,7 @@ def ticket_success(request):
     from payments.service import verify_and_apply
 
     reference = (request.GET.get('reference') or request.GET.get('trxref') or '').strip()
-    purchase = TicketPurchase.objects.select_related('ticket', 'ticket__event').filter(paystack_reference=reference).first()
+    purchase = TicketPurchase.objects.select_related('ticket', 'event').filter(paystack_reference=reference).first()
     if purchase is None:
         return redirect('home')
     just_paid = False
@@ -1263,103 +1321,154 @@ def ticket_success(request):
     if purchase.status != 'Success':
         messages.error(request, 'This ticket payment was not completed.')
         return redirect('tickets')
-    qr_data = (f'EVENT: {purchase.ticket.event.title}\nNAME: {purchase.buyer_name}\nTICKET: {purchase.ticket.name}\n'
-               f'QTY: {purchase.quantity}\nREF: {purchase.paystack_reference}')
-    qr = qrcode.QRCode(version=1, box_size=10, border=2)
-    qr.add_data(qr_data)
-    qr.make(fit=True)
-    buffer = io.BytesIO()
-    qr.make_image(fill_color='black', back_color='white').save(buffer, format='PNG')
+    cards = [{'ticket': t, 'qr': _qr_data_uri(ticket_service.verify_url(t.code, request), 6),
+              'link': ticket_service.ticket_url(t.code, request)} for t in ticket_service.tickets_for(purchase)]
     return render(request, 'voting/ticket_success.html', {
-        'purchase': purchase, 'qr_code_base64': base64.b64encode(buffer.getvalue()).decode('utf-8'),
-        'just_paid': just_paid})
+        'purchase': purchase, 'event': purchase.event, 'cards': cards, 'just_paid': just_paid,
+        'emailed_to': '' if purchase.is_ussd else purchase.buyer_email})
 
 
-ALLOWED_TICKET_EMAIL_IMAGE_TYPES = {'png', 'jpeg', 'jpg'}
-MAX_TICKET_EMAIL_IMAGE_BYTES = 5 * 1024 * 1024
+def _paid_ticket_or_404(code):
+    return get_object_or_404(IssuedTicket.objects.select_related('purchase', 'ticket', 'event'),
+                             code=str(code).strip().upper()[:40], purchase__status='Success')
+
+
+def e_ticket(request, code):
+    """One ticket on its own page: the link a buyer forwards to its holder."""
+    issued = _paid_ticket_or_404(code)
+    return render(request, 'voting/e_ticket.html', {
+        'ticket': issued, 'purchase': issued.purchase, 'event': issued.event,
+        'qr': _qr_data_uri(ticket_service.verify_url(issued.code, request), 8),
+        'link': ticket_service.ticket_url(issued.code, request)})
+
+
+@ratelimit('ticket-png', 30, 60, key='ip', methods=('GET',))
+def e_ticket_png(request, code):
+    issued = _paid_ticket_or_404(code)
+    response = HttpResponse(ticket_service.render_png(issued, request), content_type='image/png')
+    response['Content-Disposition'] = f'attachment; filename="{ticket_service.png_filename(issued)}"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
 
 
 @require_POST
 @ratelimit('ticket-email', 10, 60, key='ip')
 def send_ticket_email(request):
+    """Email one ticket (PNG attached) to whoever will use it."""
+    from core.ratelimit import hit
+
+    code = (request.POST.get('code') or '').strip().upper()[:40]
+    recipient = (request.POST.get('email') or '').strip()[:254]
+    issued = IssuedTicket.objects.select_related('purchase', 'ticket', 'event').filter(
+        code=code, purchase__status='Success').first() if code else None
+    if issued is None:
+        messages.error(request, 'Ticket not found.')
+        return redirect('tickets')
+    back = safe_next(request, request.POST.get('next'), reverse('e_ticket', args=[issued.code]))
     try:
-        data = json.loads(request.body)
-    except (json.JSONDecodeError, UnicodeDecodeError):
-        return HttpResponse(status=400)
-    image_data = data.get('image') or ''
-    purchase = TicketPurchase.objects.select_related('ticket', 'ticket__event').filter(
-        paystack_reference=str(data.get('reference') or '')[:100], status='Success').first()
-    if not (purchase and image_data):
-        return HttpResponse(status=400)
-    if purchase.buyer_email.endswith('@ussd.vote'):
-        return HttpResponse(status=200)
-    try:
-        header, imgstr = image_data.split(';base64,')
-        ext = header.split('/')[-1].lower()
-        if ext not in ALLOWED_TICKET_EMAIL_IMAGE_TYPES:
-            return HttpResponse(status=400)
-        image_bytes = base64.b64decode(imgstr)
-        if len(image_bytes) > MAX_TICKET_EMAIL_IMAGE_BYTES:
-            return HttpResponse(status=400)
-    except (ValueError, TypeError, base64.binascii.Error):
-        return HttpResponse(status=400)
-    email = EmailMessage(
-        subject=f'Your E-Ticket for {purchase.ticket.event.title}',
-        body=(f'Hi {purchase.buyer_name},\n\nThank you for your purchase! Your E-Ticket is attached. Present the QR '
-              f'code at the entrance.\n\nEvent: {purchase.ticket.event.title}\nTicket Type: {purchase.ticket.name}\n'
-              f'Quantity: {purchase.quantity}\nReference: {purchase.paystack_reference}\n\nSee you at the event!'),
-        from_email=settings.DEFAULT_FROM_EMAIL, to=[purchase.buyer_email])
-    email.attach(f'ticket_{purchase.paystack_reference}.{ext}', image_bytes, f'image/{ext}')
-    email.send(fail_silently=True)
-    return HttpResponse(status=200)
+        validate_email(recipient)
+    except ValidationError:
+        messages.error(request, 'Enter a valid email address to send the ticket to.')
+        return redirect(back)
+    allowed, _ = hit('ticket-forward', issued.code, 5, 3600)
+    if not allowed:
+        messages.error(request, 'This ticket has been emailed too many times in the last hour. Download it instead.')
+        return redirect(back)
+    if ticket_service.email_tickets([issued], recipient, forwarded=True):
+        messages.success(request, f'Ticket {issued.seat} of {issued.purchase.quantity} was emailed to {recipient}.')
+    else:
+        messages.error(request, 'We could not send the email right now. Download the ticket and share it instead.')
+    return redirect(back)
 
 
 def verify_ticket_view(request):
-    ticket_found = error_message = None
-    if request.method == 'POST':
-        purchase = TicketPurchase.objects.filter(paystack_reference=(request.POST.get('reference') or '').strip().upper()).first()
-        if purchase and purchase.status == 'Success':
-            ticket_found = purchase
-        else:
-            error_message = 'No paid ticket found for that reference.'
-    return render(request, 'voting/verify_ticket.html', {'ticket_found': ticket_found, 'error_message': error_message})
+    """Public ticket check: anyone can scan or type a code to see whether a
+    ticket is genuine and whether it has been used. Read-only."""
+    raw = (request.POST.get('code') or request.POST.get('reference')) if request.method == 'POST' \
+        else request.GET.get('code')
+    result = _ticket_lookup(request, raw) if raw else None
+    return render(request, 'voting/verify_ticket.html', {
+        'result': result, 'ticket_found': result.purchase if result and result.found else None,
+        'error_message': result.error if result else None})
 
 
-@event_permission_required('ticket.manage')
+@event_permission_required(CHECKIN_PERMS)
 def event_scanner(request, event):
-    return render(request, 'voting/scanner.html', {'event': event})
+    """Door scanner: a scan only shows the ticket; staff press Check in."""
+    raw = (request.GET.get('code') or '').strip()
+    result = ticket_service.lookup(raw, event) if raw else None
+    issued = IssuedTicket.objects.filter(event=event, purchase__status='Success')
+    return render(request, 'voting/scanner.html', {
+        'event': event, 'result': result, 'issued_total': issued.count(),
+        'checked_in_total': issued.filter(is_checked_in=True).count(), **_ticket_perms(request.user, event)})
 
 
-@event_permission_required('ticket.manage')
+def _scan_json(issued):
+    return {'code': issued.code, 'seat': issued.seat, 'of': issued.purchase.quantity,
+            'attendee': issued.attendee_name, 'ticket_type': issued.ticket.name, 'checked_in': issued.is_checked_in,
+            'checked_in_at': issued.checked_in_at.isoformat() if issued.checked_in_at else None}
+
+
+@event_permission_required(CHECKIN_PERMS)
 @require_POST
 def process_scan(request, event):
+    """Look a scanned code up (JSON). Never checks in: POST to ticket_checkin."""
     try:
         data = json.loads(request.body)
     except (json.JSONDecodeError, UnicodeDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Invalid request body.'}, status=400)
-    reference = None
-    for line in str(data.get('text', ''))[:1000].split('\n'):
-        if line.startswith('REF:'):
-            reference = line.replace('REF:', '').strip()
-            break
-    if not reference:
-        return JsonResponse({'status': 'error', 'message': 'Invalid QR Code (No reference found).'}, status=400)
-    with transaction.atomic():
-        purchase = TicketPurchase.objects.select_for_update().select_related('ticket').filter(
-            event=event, paystack_reference=reference).first()
-        if not purchase:
-            return JsonResponse({'status': 'error', 'message': 'Ticket not found for this event.'}, status=404)
-        if purchase.status != 'Success':
-            return JsonResponse({'status': 'error', 'message': 'Payment pending or failed.'}, status=400)
-        if purchase.is_checked_in:
-            return JsonResponse({'status': 'error', 'message': f'ALREADY USED! Checked in at '
-                                 f'{timezone.localtime(purchase.checked_in_at).strftime("%I:%M %p")} by {purchase.buyer_name}.'},
-                                status=409)
-        purchase.is_checked_in = True
-        purchase.checked_in_at = timezone.now()
-        purchase.save(update_fields=['is_checked_in', 'checked_in_at'])
-    audit.record('TICKET_CHECKED_IN', request=request, event=event, target=purchase, summary=f'Ticket {reference} checked in')
-    return JsonResponse({'status': 'success', 'message': f'Welcome, {purchase.buyer_name}! {purchase.quantity} {purchase.ticket.name} ticket(s).'})
+    result = ticket_service.lookup(data.get('text', ''), event)
+    if not result.code:
+        return JsonResponse({'status': 'error', 'message': result.error}, status=400)
+    if result.purchase is None or result.purchase.event_id != event.pk:
+        return JsonResponse({'status': 'error', 'message': 'Ticket not found for this event.'}, status=404)
+    if result.error:
+        return JsonResponse({'status': 'error', 'message': result.error}, status=400)
+    remaining = result.remaining
+    return JsonResponse({
+        'status': 'valid' if remaining else 'used',
+        'message': (f'{len(remaining)} ticket(s) not yet checked in. Press Check in to admit.' if remaining
+                    else 'Already checked in. Do not admit again.'),
+        'tickets': [_scan_json(t) for t in result.tickets],
+        'check_in_url': reverse('ticket_checkin', args=[event.pk])})
+
+
+@event_permission_required(CHECKIN_PERMS)
+@require_POST
+def ticket_checkin(request, event):
+    from urllib.parse import urlencode
+
+    codes = request.POST.getlist('code')
+    shown = (request.POST.get('lookup') or (codes[0] if codes else '')).strip()[:40]
+    try:
+        done = ticket_service.check_in(event, codes, request.user, request)
+        names = ', '.join(t.attendee_name or t.code for t in done[:5]) + ('…' if len(done) > 5 else '')
+        messages.success(request, f'Checked in {len(done)} ticket(s): {names}.')
+    except ticket_service.CheckInError as exc:
+        messages.error(request, str(exc))
+    if request.POST.get('return_to') == 'guestlist':
+        query = urlencode({'q': request.POST.get('q', '')[:80]}) if request.POST.get('q') else ''
+        return redirect(reverse('event_guestlist', args=[event.pk]) + (f'?{query}' if query else ''))
+    return redirect(f"{reverse('event_scanner', args=[event.pk])}?{urlencode({'code': shown})}")
+
+
+@event_permission_required('ticket.manage')
+@require_POST
+def ticket_checkin_undo(request, event):
+    try:
+        issued = ticket_service.undo_check_in(event, request.POST.get('code', ''), request.user, request)
+        messages.success(request, f'Check-in of ticket {issued.code} was undone.')
+    except ticket_service.CheckInError as exc:
+        messages.error(request, str(exc))
+    return redirect('event_guestlist', event_id=event.pk)
+
+
+@event_permission_required(SALES_PERMS)
+def event_ticket_sales(request, event):
+    start, end, values = ticket_service.date_range(request.GET)
+    detail = ticket_service.event_sales_detail(event, start, end)
+    return render(request, 'voting/ticket_sales.html', {'event': event, 'sales': detail, 'filters': values,
+                                                        **_ticket_perms(request.user, event)})
 
 
 @login_required
@@ -1374,7 +1483,7 @@ def edit_ticket(request, ticket_id):
         error = price_error or old_price_error or quantity_error
         if error:
             messages.error(request, error)
-            return render(request, 'voting/edit_ticket.html', {'ticket': ticket, 'event': event})
+            return render(request, 'voting/edit_ticket.html', {'ticket': ticket, 'event': event, **_ticket_perms(request.user, event)})
         ticket.name = (request.POST.get('name') or ticket.name).strip()[:100]
         ticket.price, ticket.old_price, ticket.quantity_available = price, old_price, quantity
         ticket.is_active = request.POST.get('is_active') == 'on'
@@ -1384,7 +1493,7 @@ def edit_ticket(request, ticket_id):
         audit.record('TICKET_TYPE_UPDATED', request=request, event=event, target=ticket, summary=f'Ticket "{ticket.name}" updated')
         messages.success(request, f'Ticket "{ticket.name}" updated successfully.')
         return redirect('event_guestlist', event_id=event.id)
-    return render(request, 'voting/edit_ticket.html', {'ticket': ticket, 'event': event})
+    return render(request, 'voting/edit_ticket.html', {'ticket': ticket, 'event': event, **_ticket_perms(request.user, event)})
 
 
 @login_required
@@ -1410,6 +1519,9 @@ def retrieve_ticket_view(request):
     if request.method == 'POST':
         phone_or_ref = (request.POST.get('phone_or_ref') or '').strip()[:40]
         if phone_or_ref.upper().startswith('TK-'):
+            single = IssuedTicket.objects.filter(code=phone_or_ref.upper(), purchase__status='Success').first()
+            if single is not None:  # one ticket's own code: open just that ticket
+                return redirect('e_ticket', code=single.code)
             purchase = TicketPurchase.objects.filter(paystack_reference=phone_or_ref.upper()).first()
         else:
             clean_phone = phone_or_ref.replace('+', '').replace(' ', '')

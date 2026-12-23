@@ -28,6 +28,7 @@ console_patterns = ([
     path('support/<int:ticket_id>/', console.support_ticket, name='support_ticket'),
     path('notifications/', console.notifications_view, name='notifications'),
     path('reports/', console.reports, name='reports'),
+    path('tickets/', console.ticket_sales, name='ticket_sales'),
     path('switch-organization/', console.switch_organization, name='switch_org'),
 ], 'console')
 

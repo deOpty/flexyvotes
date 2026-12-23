@@ -12,7 +12,20 @@
 </div>
 <div class="panel">
     <h2 class="h5 fw-bold">{% translate "Approved" %}</h2>
-    <table class="table table-sm align-middle"><tbody>{% for p in approved %}<tr><td>{{ p.user.username }}</td><td>{{ p.user.email }}</td>
-        <td class="text-end"><form method="post" data-confirm="{% translate 'Remove organizer access?' %}">{% csrf_token %}<input type="hidden" name="profile" value="{{ p.pk }}"><button name="decision" value="unapprove" class="btn btn-sm btn-outline-danger">{% translate "Unapprove" %}</button></form></td></tr>{% endfor %}</tbody></table>
+    <p class="small text-muted">{% translate "Assign an organizer to any event or election so they can help oversee it. They get only the chosen role, on that election only." %}</p>
+    <div class="table-responsive"><table class="table table-sm align-middle">
+        <thead><tr><th scope="col">{% translate "Organizer" %}</th><th scope="col">{% translate "Assigned elections" %}</th><th scope="col">{% translate "Assign to an election" %}</th><th scope="col"><span class="visually-hidden">{% translate "Access" %}</span></th></tr></thead>
+        <tbody>{% for p in approved %}<tr>
+        <td><span class="fw-semibold">{{ p.user.username }}</span><div class="small text-muted">{{ p.user.email }}</div></td>
+        <td class="small">{% for a in p.assignments %}<div class="d-flex align-items-center gap-1 mb-1"><a href="{% url 'elections:console_team' a.event_id %}">{{ a.event.title }}</a> <span class="text-muted">· {{ a.role.name }}</span>
+            <form method="post" class="d-inline" data-confirm="{% translate 'Remove this assignment?' %}">{% csrf_token %}<input type="hidden" name="action" value="unassign"><input type="hidden" name="assignment" value="{{ a.pk }}"><button class="btn btn-link btn-sm text-danger p-0 ms-1" aria-label="{% translate 'Remove' %} {{ a.event.title }}"><i class="bi bi-x-circle" aria-hidden="true"></i></button></form></div>
+            {% empty %}<span class="text-muted">{% translate "None" %}</span>{% endfor %}</td>
+        <td>{% if assignable_events %}<form method="post" class="d-flex flex-wrap gap-1">{% csrf_token %}<input type="hidden" name="action" value="assign"><input type="hidden" name="user" value="{{ p.user.pk }}">
+            <select name="event" class="form-select form-select-sm" style="max-width: 14rem;" aria-label="{% translate 'Election' %}" required>{% for e in assignable_events %}<option value="{{ e.pk }}">{{ e.title }}</option>{% endfor %}</select>
+            <select name="role" class="form-select form-select-sm" style="max-width: 11rem;" aria-label="{% translate 'Role' %}">{% for r in assignable_roles %}<option value="{{ r.code }}" {% if r.code == 'ORGANIZER' %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select>
+            <button class="btn btn-sm btn-wine">{% translate "Assign" %}</button></form>{% else %}<span class="small text-muted">{% translate "No elections yet." %}</span>{% endif %}</td>
+        <td class="text-end"><form method="post" data-confirm="{% translate 'Remove organizer access?' %}">{% csrf_token %}<input type="hidden" name="profile" value="{{ p.pk }}"><button name="decision" value="unapprove" class="btn btn-sm btn-outline-danger">{% translate "Unapprove" %}</button></form></td>
+        </tr>{% empty %}<tr><td colspan="4" class="text-muted">{% translate "No approved organizers yet." %}</td></tr>{% endfor %}</tbody>
+    </table></div>
 </div>
 {% endblock %}

@@ -5,14 +5,15 @@
 {% election_header event 'tickets' %}
 {% include 'console/elections/_ticket_tools.html' with ticket_tool='guests' %}
 <div>
+    {% if can_manage %}
     <div class="panel">
         <h2 class="h5 fw-bold">{% translate "Ticket types" %}</h2>
         {% with types=event.tickets.all %}
         {% if types %}
         <div class="table-responsive"><table class="table table-sm align-middle mb-0">
-            <thead><tr><th>{% translate "Name" %}</th><th>{% translate "Price" %}</th><th>{% translate "Available" %}</th><th>{% translate "Status" %}</th><th></th></tr></thead>
+            <thead><tr><th>{% translate "Name" %}</th><th>{% translate "Price" %}</th><th>{% translate "Available" %}</th><th>{% translate "Sold" %}</th><th>{% translate "Status" %}</th><th></th></tr></thead>
             <tbody>{% for t in types %}<tr>
-                <td class="fw-semibold">{{ t.name }}</td><td>{{ t.price|money:event.currency }}</td><td>{{ t.quantity_available|number }}</td>
+                <td class="fw-semibold">{{ t.name }}</td><td>{{ t.price|money:event.currency }}</td><td>{{ t.quantity_available|number }}</td><td>{{ t.sold_count|number }}</td>
                 <td>{% if t.is_active %}<span class="badge bg-success">{% translate "On sale" %}</span>{% else %}<span class="badge bg-secondary">{% translate "Hidden" %}</span>{% endif %}</td>
                 <td class="text-end"><a class="btn btn-sm btn-outline-secondary" href="{% url 'edit_ticket' t.pk %}">{% translate "Edit" %}</a></td>
             </tr>{% endfor %}</tbody>
@@ -22,54 +23,73 @@
         {% endif %}
         {% endwith %}
     </div>
+    {% endif %}
 
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-        <h2 class="h5 fw-bold text-wine mb-0">{% translate "Guest list" %}</h2>
-        <a href="{% url 'download_guestlist' event.id %}" class="btn btn-sm btn-gold px-3"><i class="bi bi-download me-1" aria-hidden="true"></i> {% translate "Export CSV" %}</a>
+        <div>
+            <h2 class="h5 fw-bold text-wine mb-0">{% translate "Guest list" %}</h2>
+            <p class="small text-muted mb-0">{% blocktranslate with a=checked_in_total b=issued_total %}{{ a }} of {{ b }} tickets checked in. One row per ticket (admission).{% endblocktranslate %}</p>
+        </div>
+        <div class="d-flex flex-wrap gap-2">
+            <form method="get" class="d-flex gap-2" role="search">
+                <label class="visually-hidden" for="guest-search">{% translate "Search guests" %}</label>
+                <input type="search" id="guest-search" name="q" value="{{ query }}" class="form-control form-control-sm" placeholder="{% translate 'Name, email, code or order' %}">
+                <button class="btn btn-sm btn-outline-secondary" type="submit">{% translate "Search" %}</button>
+            </form>
+            {% if can_sales %}<a href="{% url 'download_guestlist' event.id %}" class="btn btn-sm btn-gold px-3"><i class="bi bi-download me-1" aria-hidden="true"></i> {% translate "Export CSV" %}</a>{% endif %}
+        </div>
     </div>
 
-    <div class="card border-0 shadow-sm rounded-4 reveal">
+    <div class="card border-0 shadow-sm rounded-4">
         <div class="card-body p-0">
             <div class="table-responsive">
                 <table class="table table-hover mb-0 align-middle">
                     <thead class="table-light">
                         <tr>
-                            <th class="ps-4">Buyer Email</th>
-                            <th>Ticket Type</th>
-                            <th>Quantity</th>
-                            <th>Reference</th>
-                            <th>Purchased At</th>
-                            <th class="pe-4">Check-in Status</th>
+                            <th class="ps-4">{% translate "Attendee" %}</th>
+                            <th>{% translate "Ticket" %}</th>
+                            <th>{% translate "Code" %}</th>
+                            <th>{% translate "Bought by" %}</th>
+                            <th>{% translate "Purchased" %}</th>
+                            <th class="pe-4">{% translate "Check-in" %}</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for purchase in purchases %}
+                        {% for t in page %}
                         <tr>
-                            <td class="ps-4 fw-bold">{{ purchase.buyer_email }}</td>
-                            <td>{{ purchase.ticket.name }}</td>
-                            <td><span class="badge bg-secondary">{{ purchase.quantity }}</span></td>
-                            <td><small class="text-muted font-monospace">{{ purchase.paystack_reference }}</small></td>
-                            <td><small>{{ purchase.purchased_at|date:"M d, Y, h:i A" }}</small></td>
+                            <td class="ps-4 fw-semibold">{{ t.attendee_name|default:t.purchase.buyer_name|default:"Guest" }}</td>
+                            <td>{{ t.ticket.name }} <span class="text-muted small">{{ t.seat }}/{{ t.purchase.quantity }}</span></td>
+                            <td><span class="font-monospace small">{{ t.code }}</span></td>
+                            <td><span class="small">{{ t.purchase.buyer_name|default:"-" }}</span>{% if not t.purchase.is_ussd %}<span class="d-block tiny text-muted">{{ t.purchase.buyer_email }}</span>{% else %}<span class="d-block tiny text-muted">USSD</span>{% endif %}<span class="d-block tiny text-muted font-monospace">{{ t.purchase.paystack_reference }}</span></td>
+                            <td><small>{{ t.purchase.purchased_at|date:"M d, Y, h:i A" }}</small></td>
                             <td class="pe-4">
-                                {% if purchase.is_checked_in %}
-                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25">
-                                    <i class="bi bi-check-circle-fill me-1"></i>Checked In
-                                </span>
-                                {% if purchase.checked_in_at %}
-                                <div class="tiny text-muted mt-1">{{ purchase.checked_in_at|date:"M d, h:i A" }}</div>
+                                {% if t.is_checked_in %}
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success border-opacity-25"><i class="bi bi-check-circle-fill me-1" aria-hidden="true"></i>{% translate "Checked in" %}</span>
+                                <div class="tiny text-muted mt-1">{{ t.checked_in_at|date:"M d, h:i A" }}{% if t.checked_in_by %} · {{ t.checked_in_by.get_full_name|default:t.checked_in_by.username }}{% endif %}</div>
+                                {% if can_manage %}
+                                <form method="post" action="{% url 'ticket_checkin_undo' event.pk %}" class="mt-1">
+                                    {% csrf_token %}<input type="hidden" name="code" value="{{ t.code }}">
+                                    <button type="submit" class="btn btn-link btn-sm p-0 text-danger">{% translate "Undo check-in" %}</button>
+                                </form>
                                 {% endif %}
+                                {% elif can_checkin %}
+                                <form method="post" action="{% url 'ticket_checkin' event.pk %}">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="code" value="{{ t.code }}">
+                                    <input type="hidden" name="return_to" value="guestlist">
+                                    <input type="hidden" name="q" value="{{ query }}">
+                                    <button type="submit" class="btn btn-sm btn-success"><i class="bi bi-person-check me-1" aria-hidden="true"></i>{% translate "Check in" %}</button>
+                                </form>
                                 {% else %}
-                                <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25">
-                                    <i class="bi bi-hourglass-split me-1"></i>Not Yet
-                                </span>
+                                <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary border-opacity-25">{% translate "Not yet" %}</span>
                                 {% endif %}
                             </td>
                         </tr>
                         {% empty %}
                         <tr>
                             <td colspan="6" class="text-center text-muted p-5">
-                                <i class="bi bi-people fs-1 d-block mb-2 text-muted opacity-50"></i>
-                                No tickets have been purchased yet.
+                                <i class="bi bi-people fs-1 d-block mb-2 text-muted opacity-50" aria-hidden="true"></i>
+                                {% if query %}{% translate "No tickets match your search." %}{% else %}{% translate "No tickets have been purchased yet." %}{% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -78,6 +98,12 @@
             </div>
         </div>
     </div>
-
+    {% if page.has_other_pages %}
+    <nav class="d-flex justify-content-between align-items-center mt-3" aria-label="{% translate 'Guest list pages' %}">
+        {% if page.has_previous %}<a class="btn btn-sm btn-outline-secondary" href="?page={{ page.previous_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}">{% translate "Previous" %}</a>{% else %}<span></span>{% endif %}
+        <span class="small text-muted">{% blocktranslate with n=page.number total=page.paginator.num_pages %}Page {{ n }} of {{ total }}{% endblocktranslate %}</span>
+        {% if page.has_next %}<a class="btn btn-sm btn-outline-secondary" href="?page={{ page.next_page_number }}{% if query %}&amp;q={{ query|urlencode }}{% endif %}">{% translate "Next" %}</a>{% else %}<span></span>{% endif %}
+    </nav>
+    {% endif %}
 </div>
 {% endblock %}

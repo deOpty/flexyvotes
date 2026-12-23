@@ -38,11 +38,13 @@
     {% if 'pricing.manage' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'pricing' %}active" aria-current="page{% endif %}" href="{% url 'payments:pricing' event.pk %}">{% translate "Pricing" %}</a></li>{% endif %}
     {% if 'payment.view' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'payments' %}active" aria-current="page{% endif %}" href="{% url 'payments:console_list' %}?event={{ event.pk }}">{% translate "Payments" %}</a></li>{% endif %}
     {% endif %}
+    <li class="nav-item"><a class="nav-link {% if tab == 'flyers' %}active" aria-current="page{% endif %}" href="{% url 'event_flyers' event.pk %}">{% translate "Flyers & export" %}</a></li>
     <li class="nav-item"><a class="nav-link {% if tab == 'results' %}active" aria-current="page{% endif %}" href="{% url 'elections:console_results' event.pk %}">{% translate "Results" %}</a></li>
     {% if 'vote.view' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'monitor' %}active" aria-current="page{% endif %}" href="{% url 'elections:console_monitor' event.pk %}">{% translate "Live monitor" %}</a></li>
     {% if event.is_paid %}<li class="nav-item"><a class="nav-link {% if tab == 'analytics' %}active" aria-current="page{% endif %}" href="{% url 'event_analytics' event.pk %}">{% translate "Analytics" %}</a></li>{% endif %}{% endif %}
-    {% if 'ticket.manage' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'tickets' %}active" aria-current="page{% endif %}" href="{% url 'event_guestlist' event.pk %}">{% translate "Tickets" %}</a></li>{% endif %}
+    {% if 'ticket.manage' in perms or 'ticket.checkin' in perms or 'ticket.sales' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'tickets' %}active" aria-current="page{% endif %}" href="{% url 'event_guestlist' event.pk %}">{% translate "Tickets" %}</a></li>{% endif %}
     {% if show_integrity %}<li class="nav-item"><a class="nav-link {% if tab == 'integrity' %}active" aria-current="page{% endif %}" href="{% url 'elections:console_integrity' event.pk %}">{% translate "Integrity" %}</a></li>{% endif %}
     {% if 'audit.view' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'audit' %}active" aria-current="page{% endif %}" href="{% url 'elections:console_audit' event.pk %}">{% translate "Audit" %}</a></li>{% endif %}
     {% if 'election.reschedule' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'schedule' %}active" aria-current="page{% endif %}" href="{% url 'elections:console_schedule' event.pk %}">{% translate "Schedule" %}</a></li>{% endif %}
+    {% if 'platform.admin' in perms %}<li class="nav-item"><a class="nav-link {% if tab == 'team' %}active" aria-current="page{% endif %}" href="{% url 'elections:console_team' event.pk %}">{% translate "Team" %}</a></li>{% endif %}
 </ul>

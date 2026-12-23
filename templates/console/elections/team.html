@@ -1,0 +1,49 @@
+{% extends 'console/base.html' %}
+{% load i18n fv %}
+{% block title %}{% translate "Team" %} | {{ event.title }}{% endblock %}
+{% block console %}
+{% include 'console/elections/_header.html' %}
+<p class="text-muted">{% translate "Assign existing organizers to this election so they can help run it when you or the main organizer are not available. Each person gets only the role you pick, on this election only, and is notified." %}</p>
+<div class="row g-3">
+    <div class="col-xl-8">
+        <div class="panel">
+            <h2 class="h5 fw-bold">{% translate "People on this election" %}</h2>
+            <div class="table-responsive"><table class="table table-sm align-middle mb-0">
+                <thead><tr><th scope="col">{% translate "Organizer" %}</th><th scope="col">{% translate "Role" %}</th><th scope="col">{% translate "Assigned" %}</th><th scope="col"><span class="visually-hidden">{% translate "Actions" %}</span></th></tr></thead>
+                <tbody>
+                    {% if event.organizer %}<tr>
+                        <td class="fw-semibold">{{ event.organizer.username }} <span class="small text-muted">{{ event.organizer.email }}</span></td>
+                        <td><span class="badge bg-wine">{% translate "Main organizer (creator)" %}</span></td><td class="small text-muted">{{ event.created_at|date:"d M Y" }}</td><td></td>
+                    </tr>{% endif %}
+                    {% for a in assignments %}<tr>
+                        <td class="fw-semibold">{{ a.user.username }} <span class="small text-muted">{{ a.user.email }}</span></td>
+                        <td>{{ a.role.name }}</td>
+                        <td class="small text-muted">{{ a.created_at|date:"d M Y H:i" }}{% if a.granted_by %} · {% translate "by" %} {{ a.granted_by.username }}{% endif %}</td>
+                        <td class="text-end"><form method="post" data-confirm="{% translate 'Remove this person from the election?' %}">{% csrf_token %}<input type="hidden" name="action" value="remove"><input type="hidden" name="assignment" value="{{ a.pk }}"><button class="btn btn-sm btn-outline-danger">{% translate "Remove" %}</button></form></td>
+                    </tr>{% empty %}<tr><td colspan="4" class="text-muted">{% translate "No organizers assigned yet." %}</td></tr>{% endfor %}
+                </tbody>
+            </table></div>
+        </div>
+    </div>
+    <div class="col-xl-4">
+        <form method="post" class="panel">
+            {% csrf_token %}<input type="hidden" name="action" value="assign">
+            <h2 class="h5 fw-bold">{% translate "Assign an organizer" %}</h2>
+            {% if organizers %}
+            <label class="form-label small" for="as-user">{% translate "Organizer" %}</label>
+            <select id="as-user" name="user" class="form-select mb-2" required>{% for u in organizers %}<option value="{{ u.pk }}">{{ u.username }}{% if u.email %} ({{ u.email }}){% endif %}</option>{% endfor %}</select>
+            <label class="form-label small" for="as-role">{% translate "Role on this election" %}</label>
+            <select id="as-role" name="role" class="form-select mb-2" required aria-describedby="as-role-help">{% for r in roles %}<option value="{{ r.role.code }}" {% if r.role.code == 'ORGANIZER' %}selected{% endif %}>{{ r.role.name }}</option>{% endfor %}</select>
+            <div id="as-role-help" class="form-text mb-2">{% translate "Organizer = edit details, candidates, results, ticket check-in and sales. Election Administrator adds open/pause/close, ticket types and voters." %}</div>
+            <button class="btn btn-wine w-100">{% translate "Assign" %}</button>
+            {% else %}
+            <p class="text-muted small mb-0">{% translate "There are no approved organizers yet." %} <a href="{% url 'console:organizers' %}">{% translate "Organizer approvals" %}</a></p>
+            {% endif %}
+        </form>
+        <details class="panel small">
+            <summary class="fw-semibold">{% translate "What each role can do" %}</summary>
+            {% for r in roles %}<p class="mt-2 mb-1 fw-semibold">{{ r.role.name }}</p><p class="text-muted mb-0">{{ r.labels|join:" · " }}</p>{% endfor %}
+        </details>
+    </div>
+</div>
+{% endblock %}

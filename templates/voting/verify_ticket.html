@@ -2,41 +2,64 @@
 
 {% block content %}
 <div class="row justify-content-center mt-5">
-    <div class="col-md-6">
+    <div class="col-md-8 col-lg-6">
         <div class="card shadow-soft border-0 rounded-4xl reveal">
-            <div class="card-body p-5 text-center">
+            <div class="card-body p-4 p-md-5 text-center">
                 <span class="icon-circle bg-wine text-gold mx-auto mb-3" style="width: 64px; height: 64px;">
-                    <i class="bi bi-shield-check fs-3"></i>
+                    <i class="bi bi-shield-check fs-3" aria-hidden="true"></i>
                 </span>
-                <h3 class="fw-bold text-wine mb-2">Verify E-Ticket</h3>
-                <p class="text-muted small mb-4">Enter a ticket reference to confirm it's genuine.</p>
+                <h1 class="h3 fw-bold text-wine mb-2">Check a ticket</h1>
+                <p class="text-muted small mb-4">Scan the QR code on a ticket, or type the code printed under it, to see whether it is genuine and whether it has been used. Checking never checks anyone in.</p>
 
-                <form method="POST">
-                    {% csrf_token %}
-                    <div class="input-group input-group-lg mb-1">
-                        <input type="text" name="reference" class="form-control text-uppercase" placeholder="Enter Reference (e.g., TK-AB1234)" required>
-                        <button class="btn btn-wine" type="submit">Verify</button>
+                <div class="d-grid gap-2 mb-3">
+                    <button type="button" id="start-camera" class="btn btn-wine btn-lg"><i class="bi bi-camera me-2" aria-hidden="true"></i>Scan with camera</button>
+                </div>
+                <div id="qr-reader" class="mx-auto mb-3" style="max-width: 360px; display: none;"></div>
+                <p id="camera-error" class="alert alert-warning small text-start" role="alert" hidden></p>
+
+                <form method="get" action="{% url 'verify_ticket' %}">
+                    <label class="visually-hidden" for="code">Ticket code</label>
+                    <div class="input-group input-group-lg">
+                        <input type="text" id="code" name="code" class="form-control text-uppercase" placeholder="TK-XXXXXXXXXXXX" value="{{ result.code|default:'' }}" required autocomplete="off" maxlength="200">
+                        <button class="btn btn-outline-wine" type="submit">Check</button>
                     </div>
                 </form>
 
-                {% if error_message %}
-                <div class="alert alert-danger mt-4 text-start">
-                    <i class="bi bi-x-circle-fill me-2"></i>{{ error_message }}
-                </div>
-                {% endif %}
-
-                {% if ticket_found %}
-                <div class="alert alert-success text-start mt-4">
-                    <h5 class="alert-heading"><i class="bi bi-check-circle-fill me-2"></i>Valid Ticket!</h5>
-                    <hr>
-                    <p class="mb-1"><b>Event:</b> {{ ticket_found.ticket.event.title }}</p>
-                    <p class="mb-1"><b>Name:</b> {{ ticket_found.buyer_name }}</p>
-                    <p class="mb-1"><b>Ticket Type:</b> {{ ticket_found.ticket.name }}</p>
-                    <p class="mb-0"><b>Quantity:</b> {{ ticket_found.quantity }}</p>
-                </div>
-                {% endif %}
+                {% include 'voting/_ticket_check_result.html' %}
             </div>
         </div>
     </div>
 </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.4/html5-qrcode.min.js" integrity="sha384-LxBm2/oFd/wfoABz4wsZ4FnGMQVAy5QI1bhf+kHA4YKi0aFe1BJTWosfTWmlMNNY" crossorigin="anonymous" nonce="{{ csp_nonce }}"></script>
+<script nonce="{{ csp_nonce }}">
+    (function () {
+        var verifyUrl = "{% url 'verify_ticket' %}";
+        var startButton = document.getElementById('start-camera');
+        var reader = document.getElementById('qr-reader');
+        var errorBox = document.getElementById('camera-error');
+        var scanner = null;
+        startButton.addEventListener('click', function () {
+            if (typeof Html5Qrcode === 'undefined') {
+                errorBox.textContent = 'The camera scanner could not load. Type the ticket code instead.';
+                errorBox.hidden = false;
+                return;
+            }
+            reader.style.display = 'block';
+            startButton.disabled = true;
+            scanner = scanner || new Html5Qrcode('qr-reader');
+            scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: 240 }, function (text) {
+                scanner.stop().finally(function () {
+                    // Always stay on this site: the scanned text is only a lookup value.
+                    window.location.href = verifyUrl + '?code=' + encodeURIComponent(text.slice(0, 1000));
+                });
+            }, function () {}).catch(function () {
+                reader.style.display = 'none';
+                startButton.disabled = false;
+                errorBox.textContent = 'Camera unavailable. Allow camera access (the page must be on HTTPS), or type the ticket code instead.';
+                errorBox.hidden = false;
+            });
+        });
+    })();
+</script>
 {% endblock %}

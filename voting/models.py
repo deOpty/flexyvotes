@@ -145,6 +145,10 @@ class Event(models.Model):
     accent_color = models.CharField(max_length=7, default='#FFD700')
     background_image = models.ImageField(upload_to='event_backgrounds/', blank=True, null=True, validators=[validate_file_size])
     event_image = models.ImageField(upload_to='event_flyers/', blank=True, null=True, validators=[validate_file_size])
+    # Branding for contestant flyers and tickets.
+    logo = models.ImageField(upload_to='event_logos/', blank=True, null=True, validators=[validate_file_size])
+    ussd_code = models.CharField(max_length=40, blank=True,
+                                 help_text='USSD dial code printed on flyers, e.g. *920*123#. Blank = platform default.')
 
     # Revenue Split Field
     platform_fee_percentage = models.DecimalField(max_digits=4, decimal_places=2, default=20.00)
@@ -191,6 +195,25 @@ class Event(models.Model):
         now = now or timezone.now()
         return self.status == self.Status.OPEN and self.start_date <= now < self.end_date
 
+    # Statuses that mean voting has started (or happened). Once an election
+    # reaches any of them, voters have been told the nominee codes, so the
+    # codes can never change again - not even after a pause, close or restart.
+    STARTED_STATUSES = (Status.OPEN, Status.PAUSED, Status.CLOSED, Status.TALLYING, Status.CERTIFIED,
+                        Status.PUBLISHED, Status.ARCHIVED)
+
+    @property
+    def ussd_dial_code(self):
+        """Dial code printed on flyers: this event's own, else the platform's
+        USSD_DIAL_CODE; empty when neither is set (then flyers show no USSD line)."""
+        return (self.ussd_code or getattr(settings, 'USSD_DIAL_CODE', '') or '').strip()
+
+    @property
+    def nominee_codes_locked(self):
+        if self.opened_at is not None or self.status in self.STARTED_STATUSES:
+            return True
+        # Scheduled and past its start time: voting opens on the next lifecycle tick.
+        return self.status == self.Status.SCHEDULED and self.start_date <= timezone.now()
+
     @property
     def results_are_public(self):
         if self.status in (self.Status.PUBLISHED, self.Status.ARCHIVED):
@@ -214,6 +237,21 @@ class Event(models.Model):
         total_revenue = self.get_total_revenue()
         fee = total_revenue * (self.platform_fee_percentage / 100)
         return total_revenue - fee
+
+
+class EventSponsor(models.Model):
+    """A sponsor logo shown on the event's contestant flyers."""
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='sponsors')
+    name = models.CharField(max_length=120)
+    logo = models.ImageField(upload_to='event_sponsors/', validators=[validate_file_size])
+    display_order = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['display_order', 'id']
+
+    def __str__(self):
+        return f'{self.name} ({self.event_id})'
 
 
 class Category(models.Model):
@@ -260,6 +298,10 @@ class Category(models.Model):
         return self.ballot_type == self.BallotType.REFERENDUM
 
 
+class NomineeCodeLocked(ValidationError):
+    message = 'Nominee codes cannot be changed once voting has started: voters are already using them.'
+
+
 class Candidate(models.Model):
     class Status(models.TextChoices):
         ACTIVE = 'ACTIVE', 'Active'
@@ -293,7 +335,28 @@ class Candidate(models.Model):
     def is_active(self):
         return self.status == self.Status.ACTIVE
 
+    def _stored_nominee_code(self):
+        if not self.pk:
+            return None
+        return Candidate.objects.filter(pk=self.pk).values_list('nominee_code', flat=True).first()
+
+    def nominee_code_change_blocked(self):
+        """True when this save would change an existing nominee code after voting started."""
+        if not self.pk:
+            return False
+        stored = self._stored_nominee_code()
+        return bool(stored) and stored != self.nominee_code and Event.objects.get(pk=self.event_id).nominee_codes_locked
+
+    def clean(self):
+        super().clean()
+        if self.nominee_code_change_blocked():
+            raise ValidationError({'nominee_code': NomineeCodeLocked.message})
+
     def save(self, *args, **kwargs):
+        # Enforced here, not only in the forms, so no path (console, Django admin, scripts)
+        # can re-point votes that voters already cast with the old code.
+        if self.nominee_code_change_blocked():
+            raise NomineeCodeLocked(NomineeCodeLocked.message)
         if not self.nominee_code:
             for _ in range(20):
                 letters = ''.join(secrets.choice(string.ascii_uppercase) for _ in range(2))
@@ -420,14 +483,65 @@ class TicketPurchase(models.Model):
     paystack_reference = models.CharField(max_length=100, unique=True)
     status = models.CharField(max_length=10, default='Pending')
     purchase_method = models.CharField(max_length=10, choices=PurchaseMethod.choices, default=PurchaseMethod.WEB)
+    # Purchase-level flags kept for older reports: is_checked_in is True once
+    # every issued ticket is checked in; has_voted once every ticket voted.
     is_checked_in = models.BooleanField(default=False)
     checked_in_at = models.DateTimeField(null=True, blank=True)
     has_voted = models.BooleanField(default=False)
+    # Price x quantity when bought, so later price edits never change revenue.
+    amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    # Optional name per ticket, typed at checkout (index 0 = ticket 1).
+    attendee_names = models.JSONField(default=list, blank=True)
     purchased_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['event', 'status', 'purchased_at'])]
 
     def __str__(self):
         return f"{self.buyer_name} - {self.ticket.name}"
 
+    def save(self, *args, **kwargs):
+        if self.amount is None and self.ticket_id:
+            self.amount = self.ticket.price * self.quantity
+        super().save(*args, **kwargs)
+
     @property
     def expected_amount(self):
+        if self.amount is not None:
+            return self.amount
         return self.ticket.price * self.quantity
+
+    @property
+    def is_ussd(self):
+        return self.purchase_method == self.PurchaseMethod.USSD or (self.buyer_email or '').endswith('@ussd.vote')
+
+
+class IssuedTicket(models.Model):
+    """One admission. Buying N tickets issues N of these, each with its own
+    code and QR, so every ticket can be sent to a different person and is
+    checked in (and used for a free tie-breaker vote) on its own."""
+
+    purchase = models.ForeignKey(TicketPurchase, on_delete=models.CASCADE, related_name='issued')
+    ticket = models.ForeignKey(Ticket, on_delete=models.CASCADE, related_name='issued')
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='issued_tickets')
+    seat = models.PositiveSmallIntegerField(help_text='Ticket number within the purchase (1..quantity).')
+    code = models.CharField(max_length=20, unique=True)
+    attendee_name = models.CharField(max_length=150, blank=True)
+    is_checked_in = models.BooleanField(default=False)
+    checked_in_at = models.DateTimeField(null=True, blank=True)
+    checked_in_by = models.ForeignKey(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    has_voted = models.BooleanField(default=False)
+    last_sent_to = models.EmailField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['purchase_id', 'seat']
+        constraints = [models.UniqueConstraint(fields=['purchase', 'seat'], name='uniq_issued_ticket_seat')]
+        indexes = [models.Index(fields=['event', 'is_checked_in'])]
+
+    def __str__(self):
+        return f'{self.code} ({self.ticket.name})'
+
+    @property
+    def is_valid(self):
+        return self.purchase.status == 'Success'

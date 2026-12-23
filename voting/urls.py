@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import views
+from . import views, views_flyers
 
 urlpatterns = [
     path('', views.home, name='home'),
@@ -58,5 +58,14 @@ urlpatterns = [
     path('verify-ticket/', views.verify_ticket_view, name='verify_ticket'),
     path('event/<int:event_id>/scanner/', views.event_scanner, name='event_scanner'),
     path('event/<int:event_id>/process-scan/', views.process_scan, name='process_scan'),
+    path('event/<int:event_id>/check-in/', views.ticket_checkin, name='ticket_checkin'),
+    path('event/<int:event_id>/check-in/undo/', views.ticket_checkin_undo, name='ticket_checkin_undo'),
+    path('event/<int:event_id>/ticket-sales/', views.event_ticket_sales, name='event_ticket_sales'),
+    path('e-ticket/<str:code>/', views.e_ticket, name='e_ticket'),
+    path('e-ticket/<str:code>/download.png', views.e_ticket_png, name='e_ticket_png'),
+    path('event/<int:event_id>/flyers/', views_flyers.event_flyers, name='event_flyers'),
+    path('event/<int:event_id>/flyers/<int:candidate_id>.png', views_flyers.candidate_flyer, name='candidate_flyer'),
+    path('event/<int:event_id>/flyers/download.zip', views_flyers.flyers_zip, name='flyers_zip'),
+    path('event/<int:event_id>/contestants/export/', views_flyers.export_contestants, name='export_contestants'),
     path('retrieve-ticket/', views.retrieve_ticket_view, name='retrieve_ticket'),
 ]
